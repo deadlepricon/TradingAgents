@@ -70,6 +70,9 @@ DEFAULT_CONFIG = _apply_env_overrides({
     # variation on models that honor it; reasoning models largely ignore it
     # and no setting makes LLM output bit-identical across runs (see README).
     "temperature": None,
+    # When True, agent prompts cap prose at output_max_paragraphs (backtests default on).
+    "concise_outputs": False,
+    "output_max_paragraphs": 2,
     # Checkpoint/resume: when True, LangGraph saves state after each node
     # so a crashed run can resume from the last successful step.
     "checkpoint_enabled": False,

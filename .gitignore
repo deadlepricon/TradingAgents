@@ -224,3 +224,6 @@ reports/
 
 # Hedge fund runtime data (portfolio, logs, audit files)
 logs/
+
+# Backtest output (cached day results and reports)
+backtest/results/

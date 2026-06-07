@@ -46,6 +46,55 @@ def get_language_instruction() -> str:
     return f" Write your entire response in {lang}."
 
 
+def _concise_settings() -> tuple[bool, int]:
+    from tradingagents.dataflows.config import get_config
+
+    cfg = get_config()
+    return bool(cfg.get("concise_outputs")), int(cfg.get("output_max_paragraphs", 2))
+
+
+def get_brevity_instruction() -> str:
+    """Prompt suffix capping prose length when ``concise_outputs`` is enabled."""
+    concise, max_paragraphs = _concise_settings()
+    if not concise:
+        return ""
+    return (
+        f" Limit your written response to at most {max_paragraphs} short paragraphs."
+        " Be direct and evidence-dense; omit repetition, filler, and section headers."
+    )
+
+
+def get_report_style_instruction(*, include_table: bool = True) -> str:
+    """Closing instruction for analyst reports — verbose or concise per config."""
+    concise, max_paragraphs = _concise_settings()
+    lang = get_language_instruction()
+    table = (
+        " Append one compact markdown summary table at the end."
+        if include_table
+        else ""
+    )
+    if concise:
+        return (
+            f" Write at most {max_paragraphs} short paragraphs: lead with the"
+            " directional view, cite only the strongest evidence, and skip"
+            " narrative filler."
+            + table
+            + lang
+        )
+    return (
+        " Write a very detailed and nuanced report with specific, actionable"
+        " insights and supporting evidence to help traders make informed decisions."
+        + table
+        + lang
+    )
+
+
+def get_analyst_scope_adjective() -> str:
+    """``concise`` or ``comprehensive`` for analyst task descriptions."""
+    concise, _ = _concise_settings()
+    return "concise" if concise else "comprehensive"
+
+
 def _clean_identity_value(value: Any) -> Optional[str]:
     """Return a trimmed string, or None for empty / placeholder-ish values."""
     if not isinstance(value, str):
