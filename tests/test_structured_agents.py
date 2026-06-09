@@ -317,6 +317,26 @@ def _structured_sentiment_llm(captured: dict, report: SentimentReport | None = N
     return llm
 
 
+@pytest.fixture(autouse=True)
+def _mock_sentiment_data_sources(monkeypatch):
+    """Avoid network I/O in sentiment analyst unit tests."""
+    monkeypatch.setattr(
+        "tradingagents.agents.analysts.sentiment_analyst.run_sentiment_pipeline",
+        lambda ticker, trade_date, llm: {
+            "ranked_articles_block": "## Ranked articles (1 items)\n### 1. [news] NVDA headline",
+            "horizon_block": "## Multi-horizon sentiment context\n- **Weekly**: **Neutral** 5.0/10",
+        },
+    )
+    monkeypatch.setattr(
+        "tradingagents.agents.analysts.sentiment_analyst.fetch_stocktwits_messages",
+        lambda ticker, limit=30: "<stocktwits stub>",
+    )
+    monkeypatch.setattr(
+        "tradingagents.agents.analysts.sentiment_analyst.fetch_reddit_posts",
+        lambda ticker: "<reddit stub>",
+    )
+
+
 @pytest.mark.unit
 class TestSentimentAnalystAgent:
     def test_structured_path_produces_rendered_markdown(self):

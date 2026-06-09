@@ -27,6 +27,46 @@ _API = "https://api.stocktwits.com/api/2/streams/symbol/{ticker}.json"
 _UA = "tradingagents/0.2 (+https://github.com/TauricResearch/TradingAgents)"
 
 
+def fetch_stocktwits_messages_raw(
+    ticker: str,
+    limit: int = 30,
+    timeout: float = 10.0,
+) -> list[dict]:
+    """Return structured StockTwits messages for sentiment ingestion."""
+    url = _API.format(ticker=ticker.upper())
+    req = Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read())
+    except (HTTPError, URLError, json.JSONDecodeError, TimeoutError):
+        return []
+
+    messages = data.get("messages", []) if isinstance(data, dict) else []
+    results = []
+    for m in messages[:limit]:
+        created = m.get("created_at", "")
+        user = (m.get("user") or {}).get("username", "?")
+        entities = m.get("entities") or {}
+        sentiment_obj = entities.get("sentiment") or {}
+        sentiment = sentiment_obj.get("basic") if isinstance(sentiment_obj, dict) else None
+        body = (m.get("body") or "").replace("\n", " ").strip()
+        pub_date = None
+        if created:
+            try:
+                pub_date = datetime.fromisoformat(created.replace("Z", "+00:00"))
+            except ValueError:
+                pass
+        results.append({
+            "title": f"@{user}: {body[:120]}",
+            "summary": body,
+            "url": f"https://stocktwits.com/symbol/{ticker.upper()}",
+            "publisher": "StockTwits",
+            "pub_date": pub_date,
+            "engagement": {"sentiment_tag": sentiment, "username": user},
+        })
+    return results
+
+
 def fetch_stocktwits_messages(ticker: str, limit: int = 30, timeout: float = 10.0) -> str:
     """Fetch recent StockTwits messages for ``ticker`` and return them as a
     formatted plaintext block ready for prompt injection.

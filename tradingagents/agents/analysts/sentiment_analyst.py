@@ -33,7 +33,6 @@ from tradingagents.agents.schemas import SentimentReport, render_sentiment_repor
 from tradingagents.agents.utils.agent_utils import (
     get_instrument_context_from_state,
     get_language_instruction,
-    get_news,
 )
 from tradingagents.agents.utils.structured import (
     bind_structured,
@@ -41,6 +40,7 @@ from tradingagents.agents.utils.structured import (
 )
 from tradingagents.dataflows.reddit import fetch_reddit_posts
 from tradingagents.dataflows.stocktwits import fetch_stocktwits_messages
+from tradingagents.sentiment.pipeline import run_sentiment_pipeline
 
 
 def _seven_days_back(trade_date: str) -> str:
@@ -63,10 +63,13 @@ def create_sentiment_analyst(llm):
         start_date = _seven_days_back(end_date)
         instrument_context = get_instrument_context_from_state(state)
 
-        # Pre-fetch all three sources. Each fetcher degrades gracefully and
-        # returns a string (no exceptions surface from here), so the LLM
-        # always sees something — either real data or a clear placeholder.
-        news_block = get_news.func(ticker, start_date, end_date)
+        # Run persistent ingest → rank → rollup pipeline (stores articles in
+        # SQLite and builds multi-horizon context). Live social fetch below
+        # captures the fast-moving pulse the store may lag.
+        pipeline = run_sentiment_pipeline(ticker, end_date, llm)
+        ranked_articles_block = pipeline["ranked_articles_block"]
+        horizon_block = pipeline["horizon_block"]
+
         stocktwits_block = fetch_stocktwits_messages(ticker, limit=30)
         reddit_block = fetch_reddit_posts(ticker)
 
@@ -74,7 +77,8 @@ def create_sentiment_analyst(llm):
             ticker=ticker,
             start_date=start_date,
             end_date=end_date,
-            news_block=news_block,
+            ranked_articles_block=ranked_articles_block,
+            horizon_block=horizon_block,
             stocktwits_block=stocktwits_block,
             reddit_block=reddit_block,
         )
@@ -123,30 +127,38 @@ def _build_system_message(
     ticker: str,
     start_date: str,
     end_date: str,
-    news_block: str,
+    ranked_articles_block: str,
+    horizon_block: str,
     stocktwits_block: str,
     reddit_block: str,
 ) -> str:
     """Assemble the sentiment-analyst system message with structured data blocks."""
-    return f"""You are a financial market sentiment analyst. Your task is to produce a comprehensive sentiment report for {ticker} covering the period from {start_date} to {end_date}, drawing on three complementary data sources that have already been collected for you.
+    return f"""You are a financial market sentiment analyst. Your task is to produce a comprehensive sentiment report for {ticker} covering the period from {start_date} to {end_date}, drawing on ranked stored articles, multi-horizon sentiment context, and live social data collected for you.
 
 ## Data sources (pre-fetched, in this prompt)
 
-### News headlines — Yahoo Finance, past 7 days
-Institutional framing. Fact-driven, slower-moving signal.
+### Ranked articles — importance-weighted store (news + social history)
+Articles are pre-ranked by rule-based signals and LLM importance scores. Weight higher-importance items more heavily in your conclusions.
 
-<start_of_news>
-{news_block}
-<end_of_news>
+<start_of_ranked_articles>
+{ranked_articles_block}
+<end_of_ranked_articles>
 
-### StockTwits messages — retail-trader social platform indexed by cashtag
+### Multi-horizon sentiment — daily / weekly / monthly / quarterly rollups
+Longer horizons reveal regime and narrative shifts beyond the 7-day window.
+
+<start_of_horizons>
+{horizon_block}
+<end_of_horizons>
+
+### StockTwits messages — live retail-trader pulse (past ~30 messages)
 Fast-moving signal. Each message carries a user-labeled sentiment tag (Bullish / Bearish / no-label) plus the message body.
 
 <start_of_stocktwits>
 {stocktwits_block}
 <end_of_stocktwits>
 
-### Reddit posts — r/wallstreetbets, r/stocks, r/investing (past 7 days)
+### Reddit posts — live community discussion (past 7 days)
 Community discussion. Engagement signal via upvote score and comment count. Subreddit character matters (r/wallstreetbets is often contrarian/exuberant; r/stocks more measured; r/investing longer-term).
 
 <start_of_reddit>
@@ -155,21 +167,25 @@ Community discussion. Engagement signal via upvote score and comment count. Subr
 
 ## How to analyze this data (best practices)
 
-1. **Read the StockTwits Bullish/Bearish ratio as a leading retail-sentiment signal.** A 70/30 bullish/bearish split is moderately bullish; ≥90/10 may indicate over-extension and contrarian risk; 50/50 is uncertainty. Sample size matters — base rates on the actual message count, not percentages alone.
+1. **Start with the multi-horizon block.** Compare daily vs weekly vs monthly vs quarterly scores. A bullish daily read against a bearish quarterly backdrop is a different signal than aligned bullishness across all horizons.
 
-2. **Look for cross-source divergences.** If news framing is bearish but StockTwits is overwhelmingly bullish, that mismatch is itself a signal — it can mean retail is leaning into a thesis the news flow hasn't caught up to (or vice versa, that retail is chasing while institutions are cautious).
+2. **Weight ranked articles by importance and relevance scores.** High-importance news events outweigh low-relevance social noise. Cite specific ranked articles as evidence.
 
-3. **Weight Reddit posts by engagement.** A 400-upvote / 200-comment thread reflects community attention; a 3-upvote post is noise. Read the body excerpts for context — the title alone often misleads.
+3. **Read the StockTwits Bullish/Bearish ratio as a leading retail-sentiment signal.** A 70/30 bullish/bearish split is moderately bullish; ≥90/10 may indicate over-extension and contrarian risk; 50/50 is uncertainty. Sample size matters — base rates on the actual message count, not percentages alone.
 
-4. **Distinguish opinion from event.** A news headline ("Nvidia announces $500M Corning deal") is an event; a StockTwits post ("buying NVDA, this is going to moon") is opinion. Both are inputs but should be weighted differently in your conclusions.
+4. **Look for cross-source divergences.** If stored news framing is bearish but live StockTwits is overwhelmingly bullish, that mismatch is itself a signal — it can mean retail is leaning into a thesis the news flow hasn't caught up to (or vice versa, that retail is chasing while institutions are cautious).
 
-5. **Identify recurring narrative themes.** What topic keeps coming up across sources? That's the dominant narrative driving current sentiment.
+5. **Weight Reddit posts by engagement.** A 400-upvote / 200-comment thread reflects community attention; a 3-upvote post is noise. Read the body excerpts for context — the title alone often misleads.
 
-6. **Be honest about data limits.** If StockTwits returned only a handful of messages, or one or more sources returned an "<unavailable>" placeholder, the sentiment read is less robust — flag this explicitly in the `confidence` field and the narrative. If the sources are silent on a given subreddit, say so.
+6. **Distinguish opinion from event.** A news headline ("Nvidia announces $500M Corning deal") is an event; a StockTwits post ("buying NVDA, this is going to moon") is opinion. Both are inputs but should be weighted differently in your conclusions.
 
-7. **Identify catalysts and risks** that emerge across sources — news of upcoming earnings, product launches, competitive threats, macro headlines, etc.
+7. **Identify recurring narrative themes.** What topic keeps coming up across sources and horizons? That's the dominant narrative driving current sentiment.
 
-8. **Past sentiment is not predictive.** Frame your conclusions as signal for the trader to weigh alongside fundamentals and technicals, not as a price call.
+8. **Be honest about data limits.** If StockTwits returned only a handful of messages, or one or more sources returned an "<unavailable>" placeholder, the sentiment read is less robust — flag this explicitly in the `confidence` field and the narrative. If the sources are silent on a given subreddit, say so.
+
+9. **Identify catalysts and risks** that emerge across sources — news of upcoming earnings, product launches, competitive threats, macro headlines, etc.
+
+10. **Past sentiment is not predictive.** Frame your conclusions as signal for the trader to weigh alongside fundamentals and technicals, not as a price call. Include a brief "Horizon context" paragraph in the narrative citing W/M/Q trends.
 
 ## Output fields
 

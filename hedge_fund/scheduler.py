@@ -1,4 +1,4 @@
-"""Scheduler: runs the hedge fund cycle every 30 min within the 6 AM–5 PM PST window.
+"""Scheduler: runs the hedge fund cycle every hour within the 6 AM–5 PM PST window.
 
 Shutdown behaviour
 ------------------

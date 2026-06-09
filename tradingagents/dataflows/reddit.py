@@ -23,7 +23,7 @@ import logging
 import re
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Iterable, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -135,6 +135,43 @@ def _fetch_subreddit(
             sub, ticker, exc,
         )
         return _fetch_subreddit_rss(ticker, sub, limit, timeout)
+
+
+def fetch_reddit_posts_raw(
+    ticker: str,
+    subreddits: Iterable[str] = DEFAULT_SUBREDDITS,
+    limit_per_sub: int = 5,
+    timeout: float = 10.0,
+    inter_request_delay: float = 0.4,
+) -> list[dict]:
+    """Return structured Reddit posts for sentiment ingestion."""
+    results = []
+    for i, sub in enumerate(subreddits):
+        if i > 0:
+            time.sleep(inter_request_delay)
+        posts = _fetch_subreddit(ticker, sub, limit_per_sub, timeout)
+        for p in posts:
+            title = (p.get("title") or "").replace("\n", " ").strip()
+            selftext = (p.get("selftext") or "").replace("\n", " ").strip()
+            created = p.get("created_utc")
+            pub_date = None
+            if created:
+                pub_date = datetime.fromtimestamp(created, tz=timezone.utc)
+            permalink = p.get("permalink") or ""
+            url = f"https://www.reddit.com{permalink}" if permalink else ""
+            results.append({
+                "title": title,
+                "summary": selftext,
+                "url": url,
+                "publisher": f"r/{sub}",
+                "pub_date": pub_date,
+                "engagement": {
+                    "score": p.get("score"),
+                    "num_comments": p.get("num_comments"),
+                    "subreddit": sub,
+                },
+            })
+    return results
 
 
 def fetch_reddit_posts(

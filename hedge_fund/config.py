@@ -15,8 +15,8 @@ AUDIT_DIR = HF_HOME / "audit"  # one markdown file per cycle
 # Starting virtual capital for the paper portfolio (USD)
 STARTING_CAPITAL = 100_000.0
 
-# Default tickers to analyze on first launch
-DEFAULT_WATCHLIST = ["AAPL", "NVDA", "MSFT", "BTC-USD", "ETH-USD"]
+# Default tickers to analyze on first launch (production: BTC-only)
+DEFAULT_WATCHLIST = ["BTC-USD"]
 
 # Hard risk limit: no single position may exceed this fraction of portfolio value
 MAX_POSITION_PCT = 0.25  # 25%
@@ -26,7 +26,7 @@ MARKET_OPEN_HOUR = 6    # 6 AM
 MARKET_CLOSE_HOUR = 17  # 5 PM (exclusive)
 
 # How often to run an analysis cycle during the trading window (minutes)
-CYCLE_INTERVAL_MINUTES = 30
+CYCLE_INTERVAL_MINUTES = 60
 
 # Dynamic model tiers — chosen automatically before each cycle
 QUIET_THINK_LLM = "deepseek-v4-flash"   # fast/cheap — all-Hold signals, calm market

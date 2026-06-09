@@ -87,6 +87,18 @@ DEFAULT_CONFIG = _apply_env_overrides({
     # News / data fetching parameters
     # Increase for longer lookback strategies or to broaden macro coverage;
     # decrease to reduce token usage in agent prompts.
+    # Sentiment storage / ranking / rollups
+    "sentiment_db_path": "logs/sentiment.db",
+    "sentiment_llm_top_n": 15,
+    "sentiment_retention_days": 365,
+    "sentiment_horizons": ["daily", "weekly", "monthly", "quarterly"],
+    "sentiment_rule_weights": {
+        "recency": 0.35,
+        "source": 0.25,
+        "engagement": 0.20,
+        "relevance": 0.15,
+        "publisher": 0.05,
+    },
     "news_article_limit": 20,             # max articles per ticker (ticker-news)
     "global_news_article_limit": 10,      # max articles for global/macro news
     "global_news_lookback_days": 7,       # macro news lookback window

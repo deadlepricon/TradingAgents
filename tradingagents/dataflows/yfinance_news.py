@@ -51,6 +51,38 @@ def _extract_article_data(article: dict) -> dict:
         }
 
 
+def fetch_news_articles_raw(
+    ticker: str,
+    start_date: str,
+    end_date: str,
+) -> list[dict]:
+    """Return structured news article dicts for sentiment ingestion.
+
+    Each dict has: title, summary, publisher, link, pub_date (datetime|None).
+    """
+    article_limit = get_config()["news_article_limit"]
+    results: list[dict] = []
+    try:
+        stock = yf.Ticker(ticker)
+        news = yf_retry(lambda: stock.get_news(count=article_limit))
+        if not news:
+            return results
+
+        start_dt = datetime.strptime(start_date, "%Y-%m-%d")
+        end_dt = datetime.strptime(end_date, "%Y-%m-%d")
+
+        for article in news:
+            data = _extract_article_data(article)
+            if data["pub_date"]:
+                pub_date_naive = data["pub_date"].replace(tzinfo=None)
+                if not (start_dt <= pub_date_naive <= end_dt + relativedelta(days=1)):
+                    continue
+            results.append(data)
+    except Exception:
+        return results
+    return results
+
+
 def get_news_yfinance(
     ticker: str,
     start_date: str,
