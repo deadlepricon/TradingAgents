@@ -338,13 +338,17 @@ class HedgeFundSession:
         started_at = datetime.now(timezone.utc).isoformat()
         t0 = time.monotonic()
 
-        # Pre-fetch prices for all relevant tickers
+        # Pre-fetch prices for every watchlist ticker and open position
         current_prices: Dict[str, float] = {}
-        for ticker in list(self.portfolio.positions) + tickers:
-            if ticker not in current_prices:
-                price = self.portfolio.get_price(ticker)
-                if price is not None:
-                    current_prices[ticker] = price
+        price_tickers = list(dict.fromkeys(
+            list(self.portfolio.positions)
+            + list(self.portfolio.short_positions)
+            + tickers
+        ))
+        for ticker in price_tickers:
+            price = self.portfolio.get_price(ticker)
+            if price is not None:
+                current_prices[ticker] = price
 
         portfolio_before = self.portfolio.snapshot(prices=current_prices)
 
@@ -468,7 +472,10 @@ class HedgeFundSession:
         }
         snapshot = self.portfolio.snapshot(prices=current_prices)
         decision = self.manager.decide(
-            portfolio_snapshot=snapshot, signals=signals_dict, trade_date=trade_date
+            portfolio_snapshot=snapshot,
+            signals=signals_dict,
+            trade_date=trade_date,
+            current_prices=current_prices,
         )
         display.set_manager_decision(decision.overall_thesis, decision.market_outlook)
         display.add_message("Manager", decision.overall_thesis[:200])
@@ -558,7 +565,10 @@ class HedgeFundSession:
         }
         snapshot = self.portfolio.snapshot(prices=current_prices)
         decision = self.manager.decide(
-            portfolio_snapshot=snapshot, signals=signals_dict, trade_date=trade_date
+            portfolio_snapshot=snapshot,
+            signals=signals_dict,
+            trade_date=trade_date,
+            current_prices=current_prices,
         )
         order_results = self._execute_orders(decision, portfolio_before, current_prices)
         portfolio_after = self.portfolio.snapshot()
@@ -1068,6 +1078,14 @@ class HedgeFundSession:
 
     def _persist_cycle(self, result: CycleResult) -> None:
         """Append the cycle result to cycles.jsonl and write a markdown audit file."""
+        try:
+            from tradingagents.sentiment.calibration import record_cycle_outcomes
+            from tradingagents.sentiment.store import SentimentStore
+
+            record_cycle_outcomes(result, store=SentimentStore())
+        except Exception as exc:
+            logger.warning("Could not record sentiment cycle outcomes: %s", exc)
+
         try:
             CYCLES_PATH.parent.mkdir(parents=True, exist_ok=True)
             with open(CYCLES_PATH, "a", encoding="utf-8") as fh:

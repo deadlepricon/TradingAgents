@@ -99,6 +99,19 @@ DEFAULT_CONFIG = _apply_env_overrides({
         "relevance": 0.15,
         "publisher": 0.05,
     },
+    # Contrarian detection
+    "sentiment_extreme_bull_pct": 85,
+    "sentiment_extreme_bear_pct": 85,
+    "sentiment_reddit_score_threshold": 200,
+    "sentiment_stocktwits_min_sample": 10,
+    # Divergence
+    "sentiment_divergence_bull_threshold": 6.0,
+    "sentiment_divergence_bear_threshold": 4.0,
+    "sentiment_price_move_threshold_pct": 1.0,
+    # Calibration
+    "sentiment_calibration_min_samples": 10,
+    "sentiment_calibration_weight_bounds": [0.5, 1.5],
+    "sentiment_calibration_shadow_mode": True,
     "news_article_limit": 20,             # max articles per ticker (ticker-news)
     "global_news_article_limit": 10,      # max articles for global/macro news
     "global_news_lookback_days": 7,       # macro news lookback window

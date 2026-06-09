@@ -87,6 +87,21 @@ class TestJsonFallsBackToRss:
 
 
 @pytest.mark.unit
+class TestRedditSearchResolution:
+    def test_crypto_uses_expanded_query(self):
+        with patch.object(reddit, "_fetch_subreddit", return_value=[]) as fetch:
+            reddit.fetch_reddit_posts("BTC-USD", inter_request_delay=0)
+        assert fetch.call_args_list[0][0][0] == "BTC OR Bitcoin"
+
+    def test_crypto_includes_extra_subreddits(self):
+        with patch.object(reddit, "_fetch_subreddit", return_value=[]) as fetch:
+            reddit.fetch_reddit_posts("BTC-USD", inter_request_delay=0)
+        searched_subs = [call[0][1] for call in fetch.call_args_list]
+        assert "cryptocurrency" in searched_subs
+        assert "Bitcoin" in searched_subs
+
+
+@pytest.mark.unit
 class TestFormatterHandlesRssPosts:
     def test_rss_posts_omit_fake_counts_and_note_source(self):
         rss_posts = [{

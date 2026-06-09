@@ -21,10 +21,34 @@ from typing import Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from tradingagents.dataflows.symbol_utils import stocktwits_symbol
+
 logger = logging.getLogger(__name__)
 
 _API = "https://api.stocktwits.com/api/2/streams/symbol/{ticker}.json"
 _UA = "tradingagents/0.2 (+https://github.com/TauricResearch/TradingAgents)"
+
+
+def _load_stocktwits_messages(
+    ticker: str,
+    timeout: float = 10.0,
+) -> tuple[str, list] | tuple[str, None]:
+    """Fetch raw message list; returns (resolved_symbol, messages) or (_, None)."""
+    resolved = stocktwits_symbol(ticker)
+    url = _API.format(ticker=resolved)
+    req = Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read())
+    except (HTTPError, URLError, json.JSONDecodeError, TimeoutError) as exc:
+        logger.warning(
+            "StockTwits fetch failed for %s (queried as %s): %s",
+            ticker, resolved, exc,
+        )
+        return resolved, None
+
+    messages = data.get("messages", []) if isinstance(data, dict) else []
+    return resolved, messages
 
 
 def fetch_stocktwits_messages_raw(
@@ -33,15 +57,10 @@ def fetch_stocktwits_messages_raw(
     timeout: float = 10.0,
 ) -> list[dict]:
     """Return structured StockTwits messages for sentiment ingestion."""
-    url = _API.format(ticker=ticker.upper())
-    req = Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
-    try:
-        with urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read())
-    except (HTTPError, URLError, json.JSONDecodeError, TimeoutError):
+    resolved, messages = _load_stocktwits_messages(ticker, timeout=timeout)
+    if not messages:
         return []
 
-    messages = data.get("messages", []) if isinstance(data, dict) else []
     results = []
     for m in messages[:limit]:
         created = m.get("created_at", "")
@@ -59,7 +78,7 @@ def fetch_stocktwits_messages_raw(
         results.append({
             "title": f"@{user}: {body[:120]}",
             "summary": body,
-            "url": f"https://stocktwits.com/symbol/{ticker.upper()}",
+            "url": f"https://stocktwits.com/symbol/{resolved}",
             "publisher": "StockTwits",
             "pub_date": pub_date,
             "engagement": {"sentiment_tag": sentiment, "username": user},
@@ -75,18 +94,11 @@ def fetch_stocktwits_messages(ticker: str, limit: int = 30, timeout: float = 10.
     symbol has no messages, or the response shape is unexpected — the
     caller never has to special-case None or exceptions.
     """
-    url = _API.format(ticker=ticker.upper())
-    req = Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
-    try:
-        with urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read())
-    except (HTTPError, URLError, json.JSONDecodeError, TimeoutError) as exc:
-        logger.warning("StockTwits fetch failed for %s: %s", ticker, exc)
-        return f"<stocktwits unavailable: {type(exc).__name__}>"
-
-    messages = data.get("messages", []) if isinstance(data, dict) else []
+    resolved, messages = _load_stocktwits_messages(ticker, timeout=timeout)
+    if messages is None:
+        return f"<stocktwits unavailable for {ticker.upper()} (queried as {resolved})>"
     if not messages:
-        return f"<no StockTwits messages found for ${ticker.upper()}>"
+        return f"<no StockTwits messages found for ${resolved}>"
 
     lines = []
     bullish = bearish = unlabeled = 0

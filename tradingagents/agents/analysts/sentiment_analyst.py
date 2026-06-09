@@ -69,6 +69,9 @@ def create_sentiment_analyst(llm):
         pipeline = run_sentiment_pipeline(ticker, end_date, llm)
         ranked_articles_block = pipeline["ranked_articles_block"]
         horizon_block = pipeline["horizon_block"]
+        signals_block = pipeline.get("signals_block", "")
+        divergence_block = pipeline.get("divergence_block", "")
+        market_snippet = (state.get("market_report") or "")[:600]
 
         stocktwits_block = fetch_stocktwits_messages(ticker, limit=30)
         reddit_block = fetch_reddit_posts(ticker)
@@ -79,8 +82,11 @@ def create_sentiment_analyst(llm):
             end_date=end_date,
             ranked_articles_block=ranked_articles_block,
             horizon_block=horizon_block,
+            signals_block=signals_block,
+            divergence_block=divergence_block,
             stocktwits_block=stocktwits_block,
             reddit_block=reddit_block,
+            market_snippet=market_snippet,
         )
 
         prompt = ChatPromptTemplate.from_messages(
@@ -129,16 +135,27 @@ def _build_system_message(
     end_date: str,
     ranked_articles_block: str,
     horizon_block: str,
+    signals_block: str,
+    divergence_block: str,
     stocktwits_block: str,
     reddit_block: str,
+    market_snippet: str = "",
 ) -> str:
     """Assemble the sentiment-analyst system message with structured data blocks."""
-    return f"""You are a financial market sentiment analyst. Your task is to produce a comprehensive sentiment report for {ticker} covering the period from {start_date} to {end_date}, drawing on ranked stored articles, multi-horizon sentiment context, and live social data collected for you.
+    market_section = ""
+    if market_snippet.strip():
+        market_section = f"""
+### Market analyst excerpt (qualitative backup)
+<start_of_market_excerpt>
+{market_snippet}
+<end_of_market_excerpt>
+"""
+    return f"""You are a financial market sentiment analyst. Your task is to produce a comprehensive sentiment report for {ticker} covering the period from {start_date} to {end_date}, drawing on ranked stored articles, multi-horizon sentiment context, contrarian signals, sentiment–price divergence, and live social data collected for you.
 
 ## Data sources (pre-fetched, in this prompt)
 
 ### Ranked articles — importance-weighted store (news + social history)
-Articles are pre-ranked by rule-based signals and LLM importance scores. Weight higher-importance items more heavily in your conclusions.
+Articles are pre-ranked by rule-based signals and LLM importance scores. Weight higher-importance items more heavily in your conclusions. Event-typed catalysts outweigh opinion posts.
 
 <start_of_ranked_articles>
 {ranked_articles_block}
@@ -151,6 +168,16 @@ Longer horizons reveal regime and narrative shifts beyond the 7-day window.
 {horizon_block}
 <end_of_horizons>
 
+### Contrarian / retail extreme signals
+<start_of_signals>
+{signals_block}
+<end_of_signals>
+
+### Sentiment–price divergence
+<start_of_divergence>
+{divergence_block}
+<end_of_divergence>
+{market_section}
 ### StockTwits messages — live retail-trader pulse (past ~30 messages)
 Fast-moving signal. Each message carries a user-labeled sentiment tag (Bullish / Bearish / no-label) plus the message body.
 
@@ -177,15 +204,19 @@ Community discussion. Engagement signal via upvote score and comment count. Subr
 
 5. **Weight Reddit posts by engagement.** A 400-upvote / 200-comment thread reflects community attention; a 3-upvote post is noise. Read the body excerpts for context — the title alone often misleads.
 
-6. **Distinguish opinion from event.** A news headline ("Nvidia announces $500M Corning deal") is an event; a StockTwits post ("buying NVDA, this is going to moon") is opinion. Both are inputs but should be weighted differently in your conclusions.
+6. **Distinguish opinion from event.** A news headline ("Nvidia announces $500M Corning deal") is an event; a StockTwits post ("buying NVDA, this is going to moon") is opinion. Both are inputs but should be weighted differently in your conclusions. Prefer event-typed articles over opinion in your final read.
 
-7. **Identify recurring narrative themes.** What topic keeps coming up across sources and horizons? That's the dominant narrative driving current sentiment.
+7. **Contrarian extremes are contrarian risk, not auto-direction.** When retail_extreme_bullish or retail_extreme_bearish flags appear, note crowded positioning — do not automatically fade or follow.
 
-8. **Be honest about data limits.** If StockTwits returned only a handful of messages, or one or more sources returned an "<unavailable>" placeholder, the sentiment read is less robust — flag this explicitly in the `confidence` field and the narrative. If the sources are silent on a given subreddit, say so.
+8. **Use divergence context.** Bullish sentiment with falling price warrants caution; bearish sentiment with rising price may indicate a squeeze. Include a "Horizon + divergence context" paragraph citing weekly/monthly trends and the divergence label.
 
-9. **Identify catalysts and risks** that emerge across sources — news of upcoming earnings, product launches, competitive threats, macro headlines, etc.
+9. **Identify recurring narrative themes.** What topic keeps coming up across sources and horizons? That's the dominant narrative driving current sentiment.
 
-10. **Past sentiment is not predictive.** Frame your conclusions as signal for the trader to weigh alongside fundamentals and technicals, not as a price call. Include a brief "Horizon context" paragraph in the narrative citing W/M/Q trends.
+10. **Be honest about data limits.** If StockTwits returned only a handful of messages, or one or more sources returned an "<unavailable>" placeholder, the sentiment read is less robust — flag this explicitly in the `confidence` field and the narrative. If the sources are silent on a given subreddit, say so.
+
+11. **Identify catalysts and risks** that emerge across sources — news of upcoming earnings, product launches, competitive threats, macro headlines, etc.
+
+12. **Past sentiment is not predictive.** Frame your conclusions as signal for the trader to weigh alongside fundamentals and technicals, not as a price call. Include a brief "Horizon context" paragraph in the narrative citing W/M/Q trends.
 
 ## Output fields
 

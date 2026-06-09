@@ -29,6 +29,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from tradingagents.dataflows.symbol_utils import reddit_search_query, reddit_subreddits
+
 logger = logging.getLogger(__name__)
 
 _API = "https://www.reddit.com/r/{sub}/search.json?{qs}"
@@ -46,14 +48,30 @@ _ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
 DEFAULT_SUBREDDITS = ("wallstreetbets", "stocks", "investing")
 
 
-def _search_qs(ticker: str, limit: int) -> str:
+def _search_qs(query: str, limit: int) -> str:
     return urlencode({
-        "q": ticker,
+        "q": query,
         "restrict_sr": "on",
         "sort": "new",
         "t": "week",  # last 7 days
         "limit": limit,
     })
+
+
+def _post_dedupe_key(post: dict) -> str:
+    """Stable key for deduplicating posts across subreddit searches."""
+    permalink = (post.get("permalink") or "").strip().lower()
+    if permalink:
+        return permalink
+    title = (post.get("title") or "").strip().lower()
+    return f"title:{title}"
+
+
+def _search_context_label(ticker: str, query: str) -> str:
+    """Human-readable label showing ticker and Reddit query when they differ."""
+    if query.strip().upper() == ticker.strip().upper():
+        return ticker.upper()
+    return f"{ticker.upper()} (search: {query})"
 
 
 def _iso_to_timestamp(iso_str: Optional[str]) -> Optional[float]:
@@ -79,23 +97,25 @@ def _strip_html(content: str) -> str:
 
 
 def _fetch_subreddit_rss(
-    ticker: str,
+    query: str,
     sub: str,
     limit: int,
     timeout: float,
+    *,
+    ticker: str = "",
 ) -> list[dict]:
     """Fallback path: parse the public Atom search feed for a subreddit.
 
     Carries no score / comment counts, so those fields are left None and the
     post is tagged ``source="rss"`` for honest display.
     """
-    url = _RSS.format(sub=sub, qs=_search_qs(ticker, limit))
+    url = _RSS.format(sub=sub, qs=_search_qs(query, limit))
     req = Request(url, headers={"User-Agent": _UA})
     try:
         with urlopen(req, timeout=timeout) as resp:
             root = ET.fromstring(resp.read())
     except (HTTPError, URLError, TimeoutError, ET.ParseError) as exc:
-        logger.warning("Reddit RSS fetch failed for r/%s · %s: %s", sub, ticker, exc)
+        logger.warning("Reddit RSS fetch failed for r/%s · %s: %s", sub, query, exc)
         return []
 
     posts = []
@@ -117,12 +137,14 @@ def _fetch_subreddit_rss(
 
 
 def _fetch_subreddit(
-    ticker: str,
+    query: str,
     sub: str,
     limit: int,
     timeout: float,
+    *,
+    ticker: str = "",
 ) -> list[dict]:
-    url = _API.format(sub=sub, qs=_search_qs(ticker, limit))
+    url = _API.format(sub=sub, qs=_search_qs(query, limit))
     req = Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
     try:
         with urlopen(req, timeout=timeout) as resp:
@@ -132,25 +154,32 @@ def _fetch_subreddit(
     except (HTTPError, URLError, json.JSONDecodeError, TimeoutError) as exc:
         logger.warning(
             "Reddit JSON fetch failed for r/%s · %s: %s — falling back to RSS feed.",
-            sub, ticker, exc,
+            sub, query, exc,
         )
-        return _fetch_subreddit_rss(ticker, sub, limit, timeout)
+        return _fetch_subreddit_rss(query, sub, limit, timeout, ticker=ticker)
 
 
 def fetch_reddit_posts_raw(
     ticker: str,
-    subreddits: Iterable[str] = DEFAULT_SUBREDDITS,
+    subreddits: Iterable[str] | None = None,
     limit_per_sub: int = 5,
     timeout: float = 10.0,
     inter_request_delay: float = 0.4,
 ) -> list[dict]:
     """Return structured Reddit posts for sentiment ingestion."""
+    query = reddit_search_query(ticker)
+    subs = tuple(subreddits) if subreddits is not None else reddit_subreddits(ticker)
     results = []
-    for i, sub in enumerate(subreddits):
+    seen: set[str] = set()
+    for i, sub in enumerate(subs):
         if i > 0:
             time.sleep(inter_request_delay)
-        posts = _fetch_subreddit(ticker, sub, limit_per_sub, timeout)
+        posts = _fetch_subreddit(query, sub, limit_per_sub, timeout, ticker=ticker)
         for p in posts:
+            key = _post_dedupe_key(p)
+            if key in seen:
+                continue
+            seen.add(key)
             title = (p.get("title") or "").replace("\n", " ").strip()
             selftext = (p.get("selftext") or "").replace("\n", " ").strip()
             created = p.get("created_utc")
@@ -176,7 +205,7 @@ def fetch_reddit_posts_raw(
 
 def fetch_reddit_posts(
     ticker: str,
-    subreddits: Iterable[str] = DEFAULT_SUBREDDITS,
+    subreddits: Iterable[str] | None = None,
     limit_per_sub: int = 5,
     timeout: float = 10.0,
     inter_request_delay: float = 0.4,
@@ -187,19 +216,31 @@ def fetch_reddit_posts(
     ``inter_request_delay`` keeps us under Reddit's public rate limit
     (~10 req/min per IP) even if the caller queries many subreddits.
     """
+    query = reddit_search_query(ticker)
+    subs = tuple(subreddits) if subreddits is not None else reddit_subreddits(ticker)
+    label = _search_context_label(ticker, query)
     blocks = []
     total_posts = 0
-    for i, sub in enumerate(subreddits):
+    seen: set[str] = set()
+    for i, sub in enumerate(subs):
         if i > 0:
             time.sleep(inter_request_delay)
-        posts = _fetch_subreddit(ticker, sub, limit_per_sub, timeout)
+        posts = _fetch_subreddit(query, sub, limit_per_sub, timeout, ticker=ticker)
+        unique_posts = []
+        for p in posts:
+            key = _post_dedupe_key(p)
+            if key in seen:
+                continue
+            seen.add(key)
+            unique_posts.append(p)
+        posts = unique_posts
         total_posts += len(posts)
         if not posts:
-            blocks.append(f"r/{sub}: <no posts found mentioning {ticker.upper()} in the past 7 days>")
+            blocks.append(f"r/{sub}: <no posts found mentioning {label} in the past 7 days>")
             continue
 
         via_rss = any(p.get("source") == "rss" for p in posts)
-        header = f"r/{sub} — {len(posts)} recent posts mentioning {ticker.upper()}"
+        header = f"r/{sub} — {len(posts)} recent posts mentioning {label}"
         header += " (via RSS feed; scores/comments unavailable):" if via_rss else ":"
         lines = [header]
         for p in posts:
@@ -226,7 +267,7 @@ def fetch_reddit_posts(
 
     if total_posts == 0:
         return (
-            f"<no Reddit posts found mentioning {ticker.upper()} across "
-            f"{', '.join(f'r/{s}' for s in subreddits)} in the past 7 days>"
+            f"<no Reddit posts found mentioning {label} across "
+            f"{', '.join(f'r/{s}' for s in subs)} in the past 7 days>"
         )
     return "\n\n".join(blocks)

@@ -30,11 +30,15 @@ def get_indicator(
     supported_indicators = {
         "close_50_sma": ("50 SMA", "close"),
         "close_200_sma": ("200 SMA", "close"),
+        "close_20_sma": ("20 SMA", "close"),
         "close_10_ema": ("10 EMA", "close"),
         "macd": ("MACD", "close"),
         "macds": ("MACD Signal", "close"),
         "macdh": ("MACD Histogram", "close"),
         "rsi": ("RSI", "close"),
+        "cci": ("CCI", "close"),
+        "adx": ("ADX", None),
+        "mfi": ("MFI", "close"),
         "boll": ("Bollinger Middle", "close"),
         "boll_ub": ("Bollinger Upper Band", "close"),
         "boll_lb": ("Bollinger Lower Band", "close"),
@@ -46,10 +50,14 @@ def get_indicator(
         "close_50_sma": "50 SMA: A medium-term trend indicator. Usage: Identify trend direction and serve as dynamic support/resistance. Tips: It lags price; combine with faster indicators for timely signals.",
         "close_200_sma": "200 SMA: A long-term trend benchmark. Usage: Confirm overall market trend and identify golden/death cross setups. Tips: It reacts slowly; best for strategic trend confirmation rather than frequent trading entries.",
         "close_10_ema": "10 EMA: A responsive short-term average. Usage: Capture quick shifts in momentum and potential entry points. Tips: Prone to noise in choppy markets; use alongside longer averages for filtering false signals.",
+        "close_20_sma": "20 SMA: Short swing trend on daily bars. Usage: Session bias and pullback zones for day trading. Tips: Combine with 10 EMA for tactical entries.",
         "macd": "MACD: Computes momentum via differences of EMAs. Usage: Look for crossovers and divergence as signals of trend changes. Tips: Confirm with other indicators in low-volatility or sideways markets.",
         "macds": "MACD Signal: An EMA smoothing of the MACD line. Usage: Use crossovers with the MACD line to trigger trades. Tips: Should be part of a broader strategy to avoid false positives.",
         "macdh": "MACD Histogram: Shows the gap between the MACD line and its signal. Usage: Visualize momentum strength and spot divergence early. Tips: Can be volatile; complement with additional filters in fast-moving markets.",
-        "rsi": "RSI: Measures momentum to flag overbought/oversold conditions. Usage: Apply 70/30 thresholds and watch for divergence to signal reversals. Tips: In strong trends, RSI may remain extreme; always cross-check with trend analysis.",
+        "rsi": "RSI: Measures momentum to flag overbought/oversold conditions. Usage: Apply 70/30 thresholds and watch for divergence to signal reversals. Tips: In strong trends, RSI may remain extreme; always cross-check with ADX before fading.",
+        "cci": "CCI: Fast momentum oscillator. Usage: ±100 extremes for tactical exhaustion on volatile assets. Tips: Pair with RSI and ADX.",
+        "adx": "ADX: Trend strength (not direction). Usage: ADX > 25 trending; ADX < 20 ranging. Tips: Day-trading regime filter.",
+        "mfi": "MFI: Volume-weighted RSI. Usage: Overbought > 80 / oversold < 20 with volume confirmation. Tips: Use with VWMA for flow validation.",
         "boll": "Bollinger Middle: A 20 SMA serving as the basis for Bollinger Bands. Usage: Acts as a dynamic benchmark for price movement. Tips: Combine with the upper and lower bands to effectively spot breakouts or reversals.",
         "boll_ub": "Bollinger Upper Band: Typically 2 standard deviations above the middle line. Usage: Signals potential overbought conditions and breakout zones. Tips: Confirm signals with other tools; prices may ride the band in strong trends.",
         "boll_lb": "Bollinger Lower Band: Typically 2 standard deviations below the middle line. Usage: Indicates potential oversold conditions. Tips: Use additional analysis to avoid false reversal signals.",
@@ -98,6 +106,14 @@ def get_indicator(
                 "series_type": series_type,
                 "datatype": "csv"
             })
+        elif indicator == "close_20_sma":
+            data = _make_api_request("SMA", {
+                "symbol": symbol,
+                "interval": interval,
+                "time_period": "20",
+                "series_type": series_type,
+                "datatype": "csv"
+            })
         elif indicator == "macd":
             data = _make_api_request("MACD", {
                 "symbol": symbol,
@@ -121,6 +137,29 @@ def get_indicator(
             })
         elif indicator == "rsi":
             data = _make_api_request("RSI", {
+                "symbol": symbol,
+                "interval": interval,
+                "time_period": str(time_period),
+                "series_type": series_type,
+                "datatype": "csv"
+            })
+        elif indicator == "cci":
+            data = _make_api_request("CCI", {
+                "symbol": symbol,
+                "interval": interval,
+                "time_period": str(time_period),
+                "series_type": series_type,
+                "datatype": "csv"
+            })
+        elif indicator == "adx":
+            data = _make_api_request("ADX", {
+                "symbol": symbol,
+                "interval": interval,
+                "time_period": str(time_period),
+                "datatype": "csv"
+            })
+        elif indicator == "mfi":
+            data = _make_api_request("MFI", {
                 "symbol": symbol,
                 "interval": interval,
                 "time_period": str(time_period),
@@ -165,7 +204,8 @@ def get_indicator(
         col_name_map = {
             "macd": "MACD", "macds": "MACD_Signal", "macdh": "MACD_Hist",
             "boll": "Real Middle Band", "boll_ub": "Real Upper Band", "boll_lb": "Real Lower Band",
-            "rsi": "RSI", "atr": "ATR", "close_10_ema": "EMA",
+            "rsi": "RSI", "cci": "CCI", "adx": "ADX", "mfi": "MFI", "atr": "ATR",
+            "close_10_ema": "EMA", "close_20_sma": "SMA",
             "close_50_sma": "SMA", "close_200_sma": "SMA"
         }
 

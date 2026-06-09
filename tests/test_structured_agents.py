@@ -325,6 +325,8 @@ def _mock_sentiment_data_sources(monkeypatch):
         lambda ticker, trade_date, llm: {
             "ranked_articles_block": "## Ranked articles (1 items)\n### 1. [news] NVDA headline",
             "horizon_block": "## Multi-horizon sentiment context\n- **Weekly**: **Neutral** 5.0/10",
+            "signals_block": "## Contrarian / retail extreme signals\nFlags: none",
+            "divergence_block": "## Sentiment–price divergence\nDivergence label: **mixed**",
         },
     )
     monkeypatch.setattr(

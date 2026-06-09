@@ -79,6 +79,11 @@ def get_stock_stats_indicators_window(
             "Usage: Capture quick shifts in momentum and potential entry points. "
             "Tips: Prone to noise in choppy markets; use alongside longer averages for filtering false signals."
         ),
+        "close_20_sma": (
+            "20 SMA: Short swing / ~1-month trend line on daily bars. "
+            "Usage: Day-trading context for the current session's bias and intraday pullback zones. "
+            "Tips: Pairs well with 10 EMA for entry timing; price reclaiming 20 SMA often marks a tactical shift."
+        ),
         # MACD Related
         "macd": (
             "MACD: Computes momentum via differences of EMAs. "
@@ -99,7 +104,17 @@ def get_stock_stats_indicators_window(
         "rsi": (
             "RSI: Measures momentum to flag overbought/oversold conditions. "
             "Usage: Apply 70/30 thresholds and watch for divergence to signal reversals. "
-            "Tips: In strong trends, RSI may remain extreme; always cross-check with trend analysis."
+            "Tips: In strong trends, RSI may remain extreme; always cross-check with ADX before fading."
+        ),
+        "cci": (
+            "CCI: Commodity Channel Index — fast momentum oscillator for volatile assets. "
+            "Usage: Readings above +100 or below -100 flag short-term exhaustion; useful on crypto and high-ATR names. "
+            "Tips: Complements RSI; best for tactical entries when ADX confirms a trend or range regime."
+        ),
+        "adx": (
+            "ADX: Average Directional Index — measures trend STRENGTH, not direction. "
+            "Usage: ADX > 25 = trending day (trust breakouts/MACD); ADX < 20 = range day (fade band extremes). "
+            "Tips: Essential day-trading filter before acting on RSI/CCI oversold/overbought readings."
         ),
         # Volatility Indicators
         "boll": (

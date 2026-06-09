@@ -13,7 +13,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from tradingagents.agents.utils.structured import bind_structured
 from tradingagents.dataflows.config import get_config
 from tradingagents.dataflows.symbol_utils import normalize_symbol
-from tradingagents.sentiment.schemas import ArticleScore, ArticleScoreBatch, StoredArticle
+from tradingagents.sentiment.calibration import get_applied_reliability_weight
+from tradingagents.sentiment.schemas import ArticleScore, ArticleScoreBatch, EventType, StoredArticle
 from tradingagents.sentiment.store import SentimentStore
 
 logger = logging.getLogger(__name__)
@@ -124,7 +125,11 @@ def compute_rule_score(article: StoredArticle, reference: Optional[datetime] = N
         "source": _SOURCE_WEIGHTS.get(article.source, 0.5),
         "engagement": _engagement_score(article.engagement, article.source),
         "relevance": _relevance_bonus(text, article.ticker),
-        "publisher": _publisher_bonus(article.publisher),
+        "publisher": _publisher_bonus(article.publisher)
+        * get_applied_reliability_weight(
+            article.source,
+            article.publisher or "unknown",
+        ),
     }
     score = (
         w_recency * components["recency"]
@@ -158,7 +163,10 @@ def _render_batch_prompt(ticker: str, articles: list[StoredArticle]) -> list:
         f"You score financial news and social posts for importance and relevance to {ticker}. "
         "Return a score entry for every article id listed. "
         "importance_score: how market-moving or noteworthy (1=trivial, 10=major catalyst). "
-        "relevance_score: how directly related to the ticker (1=tangential, 10=core)."
+        "relevance_score: how directly related to the ticker (1=tangential, 10=core). "
+        "event_type: classify each article as one of earnings (results/guidance), macro "
+        "(Fed/rates/GDP), regulatory (SEC/law), product (launch/deal), rumor (unverified), "
+        "opinion (retail take), or other."
     )
     human = f"Score these articles for {ticker}:\n\n{body}"
     return [SystemMessage(content=system), HumanMessage(content=human)]
@@ -185,6 +193,7 @@ def score_articles_with_llm(
             article.importance_score = existing.importance_score
             article.relevance_score = existing.relevance_score
             article.score_rationale = existing.score_rationale
+            article.event_type = existing.event_type
         else:
             to_score.append(article)
 
@@ -212,11 +221,13 @@ def score_articles_with_llm(
             article.importance_score = scored.importance_score
             article.relevance_score = scored.relevance_score
             article.score_rationale = scored.one_line_rationale
-            store.update_article_scores(
+            article.event_type = scored.event_type
+            store.update_article_metadata(
                 article.id,
                 importance_score=scored.importance_score,
                 relevance_score=scored.relevance_score,
                 score_rationale=scored.one_line_rationale,
+                event_type=scored.event_type,
             )
 
     articles.sort(
@@ -235,8 +246,10 @@ def format_ranked_articles_block(articles: list[StoredArticle]) -> str:
         imp = f"{a.importance_score:.1f}" if a.importance_score else "—"
         rel = f"{a.relevance_score:.1f}" if a.relevance_score else "—"
         pub = a.published_at.strftime("%Y-%m-%d") if a.published_at else "?"
+        event = a.event_type.value if a.event_type else "—"
         lines.append(
-            f"### {i}. [{a.source}] {a.title} (importance={imp}, relevance={rel}, rule={a.rule_score:.2f})"
+            f"### {i}. [{a.source}] {a.title} (importance={imp}, relevance={rel}, "
+            f"event={event}, rule={a.rule_score:.2f})"
         )
         lines.append(f"Publisher: {a.publisher or 'n/a'} · Published: {pub}")
         if a.summary:

@@ -8,6 +8,9 @@ from tradingagents.dataflows.symbol_utils import (
     NoMarketDataError,
     normalize_symbol,
     is_yahoo_safe,
+    reddit_search_query,
+    reddit_subreddits,
+    stocktwits_symbol,
 )
 
 
@@ -64,6 +67,56 @@ class TestNoMarketDataError(unittest.TestCase):
     def test_canonical_defaults_to_symbol(self):
         err = NoMarketDataError("FOOBAR")
         self.assertEqual(err.canonical, "FOOBAR")
+
+
+@pytest.mark.unit
+class TestStocktwitsSymbol(unittest.TestCase):
+    def test_yahoo_crypto_dash_usd(self):
+        self.assertEqual(stocktwits_symbol("BTC-USD"), "BTCUSD")
+        self.assertEqual(stocktwits_symbol("ETH-USD"), "ETHUSD")
+        self.assertEqual(stocktwits_symbol("btc-usd"), "BTCUSD")
+
+    def test_bare_crypto_pair_unchanged(self):
+        self.assertEqual(stocktwits_symbol("BTCUSD"), "BTCUSD")
+        self.assertEqual(stocktwits_symbol("ETHUSD"), "ETHUSD")
+
+    def test_yahoo_forex_strips_x_suffix(self):
+        self.assertEqual(stocktwits_symbol("EURUSD=X"), "EURUSD")
+        self.assertEqual(stocktwits_symbol("GBPJPY=X"), "GBPJPY")
+
+    def test_equities_unchanged(self):
+        for sym in ("AAPL", "NVDA", "MSFT"):
+            self.assertEqual(stocktwits_symbol(sym), sym)
+
+    def test_broker_plus_suffix_stripped(self):
+        self.assertEqual(stocktwits_symbol("BTC-USD+"), "BTCUSD")
+
+
+@pytest.mark.unit
+class TestRedditSearchQuery(unittest.TestCase):
+    def test_crypto_yahoo_symbol_expands(self):
+        self.assertEqual(reddit_search_query("BTC-USD"), "BTC OR Bitcoin")
+        self.assertEqual(reddit_search_query("ETH-USD"), "ETH OR Ethereum")
+
+    def test_bare_crypto_pair_expands(self):
+        self.assertEqual(reddit_search_query("BTCUSD"), "BTC OR Bitcoin")
+
+    def test_forex_adds_base_currency(self):
+        self.assertEqual(reddit_search_query("EURUSD=X"), "EURUSD OR EUR")
+        self.assertEqual(reddit_search_query("EURUSD"), "EURUSD OR EUR")
+
+    def test_equities_unchanged(self):
+        self.assertEqual(reddit_search_query("NVDA"), "NVDA")
+
+    def test_crypto_subreddits_include_extras(self):
+        subs = reddit_subreddits("BTC-USD")
+        self.assertIn("wallstreetbets", subs)
+        self.assertIn("cryptocurrency", subs)
+        self.assertIn("Bitcoin", subs)
+
+    def test_equity_subreddits_default_only(self):
+        subs = reddit_subreddits("NVDA")
+        self.assertEqual(subs, ("wallstreetbets", "stocks", "investing"))
 
 
 @pytest.mark.unit

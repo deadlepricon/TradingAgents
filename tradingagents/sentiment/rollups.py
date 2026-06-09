@@ -17,6 +17,16 @@ _HORIZON_DAYS = {
     "quarterly": 90,
 }
 
+EVENT_WEIGHT = {
+    "earnings": 1.3,
+    "macro": 1.2,
+    "regulatory": 1.2,
+    "product": 1.1,
+    "rumor": 0.8,
+    "opinion": 0.6,
+    "other": 1.0,
+}
+
 
 def score_to_band(score: float) -> SentimentBand:
     if score >= 6.5:
@@ -31,9 +41,9 @@ def score_to_band(score: float) -> SentimentBand:
 
 
 def _article_weight(article: StoredArticle) -> float:
-    if article.importance_score is not None:
-        return max(0.1, article.importance_score)
-    return max(0.1, article.rule_score * 10)
+    base = max(0.1, article.importance_score) if article.importance_score is not None else max(0.1, article.rule_score * 10)
+    event_key = article.event_type.value if article.event_type else "other"
+    return base * EVENT_WEIGHT.get(event_key, 1.0)
 
 
 def _article_sentiment_value(article: StoredArticle) -> float:

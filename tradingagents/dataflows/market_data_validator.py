@@ -17,11 +17,12 @@ from stockstats import wrap
 
 from tradingagents.dataflows.stockstats_utils import load_ohlcv
 
-# A fixed, common indicator set so the snapshot is the same shape every run.
+# Day-trading focused indicator set for the verified snapshot.
 DEFAULT_SNAPSHOT_INDICATORS: tuple[str, ...] = (
-    "close_10_ema", "close_50_sma", "close_200_sma",
-    "rsi", "boll", "boll_ub", "boll_lb",
-    "macd", "macds", "macdh", "atr",
+    "close_10_ema", "close_20_sma", "close_50_sma",
+    "rsi", "cci", "mfi", "adx",
+    "boll", "boll_ub", "boll_lb",
+    "macd", "macdh", "atr",
 )
 
 

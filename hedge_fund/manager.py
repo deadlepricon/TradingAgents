@@ -134,6 +134,7 @@ class HedgeFundManager:
         portfolio_snapshot: dict,
         signals: Dict[str, dict],
         trade_date: str,
+        current_prices: Optional[Dict[str, float]] = None,
     ) -> ManagerDecision:
         """Return a ``ManagerDecision`` for the current cycle.
 
@@ -142,11 +143,14 @@ class HedgeFundManager:
             signals: ``{ticker: {"rating": str, "thesis": str}}`` keyed by
                 every ticker on the watchlist (including those that failed analysis).
             trade_date: Today's date as ``YYYY-MM-DD``.
+            current_prices: Latest market prices keyed by watchlist ticker.
 
         Returns:
             ``ManagerDecision`` with risk rules already applied.
         """
-        prompt = self._build_prompt(portfolio_snapshot, signals, trade_date)
+        prompt = self._build_prompt(
+            portfolio_snapshot, signals, trade_date, current_prices=current_prices
+        )
         try:
             structured_llm = self._llm.with_structured_output(ManagerDecision)
             decision: ManagerDecision = structured_llm.invoke(prompt)
@@ -178,8 +182,23 @@ class HedgeFundManager:
         text = (text or "").strip()
         return text[:limit] + "…" if len(text) > limit else text
 
+    @staticmethod
+    def _format_price(price: Optional[float]) -> str:
+        if price is None:
+            return "N/A"
+        if price >= 1000:
+            return f"${price:,.2f}"
+        if price >= 1:
+            return f"${price:.2f}"
+        return f"${price:.4f}"
+
     def _build_prompt(
-        self, snapshot: dict, signals: dict, trade_date: str
+        self,
+        snapshot: dict,
+        signals: dict,
+        trade_date: str,
+        *,
+        current_prices: Optional[Dict[str, float]] = None,
     ) -> str:
         total = snapshot["total_value"]
         cash = snapshot["cash"]
@@ -243,6 +262,14 @@ class HedgeFundManager:
         else:
             lines.append("  (no open short positions)")
 
+        prices = current_prices or {}
+        if prices:
+            lines += ["", "### Watchlist Market Prices (as of this cycle)"]
+            for ticker in signals:
+                lines.append(
+                    f"  {ticker}: {self._format_price(prices.get(ticker))}"
+                )
+
         lines += [
             "",
             "## TradingAgents Full Multi-Agent Analysis",
@@ -265,8 +292,10 @@ class HedgeFundManager:
             else:
                 holding_tag = ""
 
+            price = prices.get(ticker)
             lines += [
                 f"### {ticker}{holding_tag}",
+                f"**Current Price**: {self._format_price(price)}",
                 f"**Overall Rating**: {rating} ({sentiment})",
                 "",
             ]

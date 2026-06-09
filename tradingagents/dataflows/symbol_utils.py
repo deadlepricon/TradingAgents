@@ -129,3 +129,139 @@ def normalize_symbol(raw: str) -> str:
 def is_yahoo_safe(symbol: str) -> bool:
     """True when ``symbol`` only contains characters Yahoo symbols use."""
     return bool(symbol) and _YAHOO_SAFE.fullmatch(symbol) is not None
+
+
+def stocktwits_symbol(raw: str) -> str:
+    """Map a user/broker symbol to StockTwits' cashtag stream symbol.
+
+    StockTwits uses different conventions than Yahoo Finance:
+
+        user / Yahoo          StockTwits wants
+        ----------------      ----------------
+        BTC-USD               BTCUSD
+        ETH-USD               ETHUSD
+        BTCUSD                BTCUSD
+        EURUSD=X              EURUSD
+        AAPL                  AAPL
+
+    Resolution order:
+      1. Strip broker ``+`` suffix.
+      2. Yahoo crypto ``BASE-USD`` -> ``BASEUSD``.
+      3. Yahoo forex ``PAIR=X`` -> ``PAIR``.
+      4. Bare ``BASEUSD`` crypto pairs (known base) -> unchanged.
+      5. Otherwise upper-cased symbol unchanged (US equities, ETFs).
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return raw
+
+    s = raw.strip().upper().rstrip("+")
+
+    if s.endswith("-USD") and len(s) > 4:
+        canonical = s.replace("-USD", "USD")
+    elif s.endswith("=X") and len(s) > 2:
+        canonical = s[:-2]
+    else:
+        canonical = s
+
+    if canonical != raw.strip().upper():
+        logger.info("Resolved symbol %r to StockTwits symbol %r", raw, canonical)
+    return canonical
+
+
+# Human names for crypto bases — used in Reddit OR-search queries because
+# posts rarely use Yahoo-style symbols like ``BTC-USD``.
+_CRYPTO_REDDIT_NAMES: dict[str, str] = {
+    "BTC": "Bitcoin",
+    "ETH": "Ethereum",
+    "SOL": "Solana",
+    "XRP": "Ripple",
+    "ADA": "Cardano",
+    "DOGE": "Dogecoin",
+    "LTC": "Litecoin",
+    "DOT": "Polkadot",
+    "AVAX": "Avalanche",
+    "LINK": "Chainlink",
+}
+
+# Extra subreddits appended when the ticker is a known crypto asset.
+_CRYPTO_SUBREDDIT_EXTRAS: dict[str, tuple[str, ...]] = {
+    "BTC": ("Bitcoin", "CryptoCurrency"),
+    "ETH": ("ethereum", "CryptoCurrency"),
+}
+_DEFAULT_REDDIT_SUBREDDITS = ("wallstreetbets", "stocks", "investing")
+
+
+def _strip_broker_symbol(raw: str) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        return raw
+    return raw.strip().upper().rstrip("+")
+
+
+def reddit_search_query(raw: str) -> str:
+    """Build a Reddit search query from a user/broker ticker.
+
+    Reddit users write ``BTC`` / ``Bitcoin``, not ``BTC-USD``. Forex and
+    crypto pairs need broader OR-queries; US equities usually work as-is.
+
+        BTC-USD   -> BTC OR Bitcoin
+        ETHUSD    -> ETH OR Ethereum
+        EURUSD=X  -> EURUSD OR EUR
+        NVDA      -> NVDA
+        XAUUSD    -> gold OR XAU
+    """
+    s = _strip_broker_symbol(raw)
+    if not s:
+        return raw
+
+    if s in {"XAUUSD", "XAU", "GOLD"}:
+        return "gold OR XAU"
+    if s in {"XAGUSD", "XAG", "SILVER"}:
+        return "silver OR XAG"
+
+    if s.endswith("-USD") and len(s) > 4:
+        base = s[:-4]
+        if base in _CRYPTO_BASES:
+            name = _CRYPTO_REDDIT_NAMES.get(base, base)
+            return f"{base} OR {name}"
+
+    if len(s) >= 6 and s[:-3] in _CRYPTO_BASES and s.endswith("USD"):
+        base = s[:-3]
+        name = _CRYPTO_REDDIT_NAMES.get(base, base)
+        return f"{base} OR {name}"
+
+    if s.endswith("=X") and len(s) > 2:
+        pair = s[:-2]
+        if len(pair) == 6 and pair[:3] in _FOREX_CURRENCIES and pair[3:] in _FOREX_CURRENCIES:
+            return f"{pair} OR {pair[:3]}"
+        return pair
+
+    if len(s) == 6 and s[:3] in _FOREX_CURRENCIES and s[3:] in _FOREX_CURRENCIES:
+        return f"{s} OR {s[:3]}"
+
+    return s
+
+
+def reddit_subreddits(raw: str) -> tuple[str, ...]:
+    """Return finance subreddits to search, with crypto extras when relevant."""
+    s = _strip_broker_symbol(raw)
+    subs: list[str] = list(_DEFAULT_REDDIT_SUBREDDITS)
+
+    base: str | None = None
+    if s.endswith("-USD") and len(s) > 4 and s[:-4] in _CRYPTO_BASES:
+        base = s[:-4]
+    elif len(s) >= 6 and s[:-3] in _CRYPTO_BASES and s.endswith("USD"):
+        base = s[:-3]
+
+    if base:
+        subs.append("cryptocurrency")
+        subs.extend(_CRYPTO_SUBREDDIT_EXTRAS.get(base, ("CryptoCurrency",)))
+
+    # Preserve order, drop duplicates.
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for sub in subs:
+        key = sub.lower()
+        if key not in seen:
+            seen.add(key)
+            ordered.append(sub)
+    return tuple(ordered)

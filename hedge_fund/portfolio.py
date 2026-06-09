@@ -24,6 +24,8 @@ from typing import Dict, Optional
 import yfinance as yf
 
 from hedge_fund.config import PORTFOLIO_PATH, STARTING_CAPITAL, TRADES_PATH
+from tradingagents.dataflows.symbol_utils import normalize_symbol
+from tradingagents.dataflows.stockstats_utils import yf_retry
 
 logger = logging.getLogger(__name__)
 
@@ -169,13 +171,18 @@ class Portfolio:
 
     def get_price(self, ticker: str) -> Optional[float]:
         """Fetch the most recent closing price for a ticker via yfinance."""
+        canonical = normalize_symbol(ticker)
         try:
-            hist = yf.Ticker(ticker).history(period="1d")
+            stock = yf.Ticker(canonical)
+            hist = yf_retry(lambda: stock.history(period="5d"))
             if hist.empty:
                 return None
             return float(hist["Close"].iloc[-1])
         except Exception as exc:
-            logger.warning("Could not fetch price for %s: %s", ticker, exc)
+            logger.warning(
+                "Could not fetch price for %s (queried as %s): %s",
+                ticker, canonical, exc,
+            )
             return None
 
     def total_value(self, prices: Optional[Dict[str, float]] = None) -> float:

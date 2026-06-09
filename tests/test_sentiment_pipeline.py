@@ -176,8 +176,10 @@ class TestRollups:
 
     def test_compute_horizon_sentiment(self, sentiment_db):
         store = SentimentStore(sentiment_db)
+        ref = datetime(2026, 6, 8, 12, 0, tzinfo=timezone.utc)
         for i in range(5):
             a = _article(article_id=f"id{i}", hours_ago=i * 2)
+            a.published_at = ref - timedelta(hours=i * 2)
             a.rule_score = 0.7
             a.importance_score = 7.0
             store.upsert_article(a)
@@ -272,10 +274,48 @@ class TestPipelineIntegration:
             "tradingagents.sentiment.pipeline.ingest_ticker",
             lambda ticker, trade_date, store=None: [_article()],
         )
+        monkeypatch.setattr(
+            "tradingagents.sentiment.pipeline.compute_contrarian_signals",
+            lambda ticker, trade_date: MagicMock(
+                retail_extreme_bullish=False,
+                retail_extreme_bearish=False,
+            ),
+        )
+        monkeypatch.setattr(
+            "tradingagents.sentiment.pipeline.format_signals_block",
+            lambda signals: "<signals stub>",
+        )
+        monkeypatch.setattr(
+            "tradingagents.sentiment.pipeline.compute_divergence",
+            lambda ticker, trade_date, weekly_score: MagicMock(
+                divergence_label="mixed",
+                weekly_score=weekly_score,
+                return_5d_pct=None,
+                price_vs_sma50="unknown",
+            ),
+        )
+        monkeypatch.setattr(
+            "tradingagents.sentiment.pipeline.format_divergence_block",
+            lambda ctx: "<divergence stub>",
+        )
+        monkeypatch.setattr(
+            "tradingagents.sentiment.pipeline.persist_divergence_context",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr(
+            "tradingagents.sentiment.pipeline.backfill_outcomes",
+            lambda store, as_of_date: 0,
+        )
+        monkeypatch.setattr(
+            "tradingagents.sentiment.pipeline.update_source_calibration_weights",
+            lambda store: 0,
+        )
 
         result = run_sentiment_pipeline("BTC-USD", "2026-06-08", llm=None, store=SentimentStore(sentiment_db))
         assert "ranked_articles_block" in result
         assert "horizon_block" in result
+        assert "signals_block" in result
+        assert "divergence_block" in result
         assert "Ranked articles" in result["ranked_articles_block"] or "<no ranked" in result["ranked_articles_block"]
 
     def test_format_ranked_articles_block(self):
