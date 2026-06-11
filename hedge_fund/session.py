@@ -34,7 +34,7 @@ from hedge_fund.config import (
 )
 from hedge_fund.manager import HedgeFundManager, ManagerDecision, Order
 from hedge_fund.portfolio import Portfolio
-from hedge_fund.scheduler import run_scheduler
+from hedge_fund.scheduler import is_crypto_only_watchlist, run_scheduler
 from hedge_fund.watchlist import Watchlist
 
 if TYPE_CHECKING:
@@ -285,6 +285,11 @@ class HedgeFundSession:
     def effective_tickers(self) -> List[str]:
         """The tickers that will be analysed this session."""
         return self._runtime_tickers or self._watchlist_obj.list()
+
+    @property
+    def crypto_24_7(self) -> bool:
+        """True when the watchlist is crypto-only (no weekday/hour trading window)."""
+        return is_crypto_only_watchlist(self.effective_tickers)
 
     @property
     def watchlist(self) -> Watchlist:
@@ -864,7 +869,11 @@ class HedgeFundSession:
         if show_ui:
             self._start_with_live_display(run_once=run_once)
         else:
-            run_scheduler(lambda: self.run_cycle(show_ui=False), run_once=run_once)
+            run_scheduler(
+                lambda: self.run_cycle(show_ui=False),
+                run_once=run_once,
+                crypto_24_7=self.crypto_24_7,
+            )
 
     def _start_with_live_display(self, run_once: bool = False) -> None:
         """Run the scheduler with ONE persistent Rich Live display for the whole session."""
@@ -877,13 +886,20 @@ class HedgeFundSession:
         sched.reset()
         sched.setup_signals()
 
-        from hedge_fund.config import MARKET_OPEN_HOUR, MARKET_CLOSE_HOUR
-        logger.info(
-            "Hedge Fund Manager started — trading window %02d:00–%02d:00 "
-            "America/Los_Angeles (Mon–Fri)  |  Ctrl+C once = graceful stop, twice = force quit",
-            MARKET_OPEN_HOUR,
-            MARKET_CLOSE_HOUR,
-        )
+        from hedge_fund.config import MARKET_OPEN_HOUR, MARKET_CLOSE_HOUR, CYCLE_INTERVAL_MINUTES
+        if self.crypto_24_7:
+            logger.info(
+                "Hedge Fund Manager started — crypto watchlist, running 24/7 "
+                "(every %d min)  |  Ctrl+C once = graceful stop, twice = force quit",
+                CYCLE_INTERVAL_MINUTES,
+            )
+        else:
+            logger.info(
+                "Hedge Fund Manager started — trading window %02d:00–%02d:00 "
+                "America/Los_Angeles (Mon–Fri)  |  Ctrl+C once = graceful stop, twice = force quit",
+                MARKET_OPEN_HOUR,
+                MARKET_CLOSE_HOUR,
+            )
 
         tickers = list(self.effective_tickers)
         trade_date = datetime.now(TZ).strftime("%Y-%m-%d")
@@ -892,8 +908,9 @@ class HedgeFundSession:
         with HedgeFundDisplay(tickers, trade_date, portfolio_snap) as display:
             while not sched.is_shutdown_requested():
                 now = sched.now_local()
+                crypto_24_7 = is_crypto_only_watchlist(list(self.effective_tickers))
 
-                if sched.is_market_open(now):
+                if sched.is_market_open(now, crypto_24_7=crypto_24_7):
                     trade_date = now.strftime("%Y-%m-%d")
                     tickers = list(self.effective_tickers)
                     portfolio_snap = self.portfolio.snapshot()
@@ -989,7 +1006,7 @@ class HedgeFundSession:
                     if sched.is_shutdown_requested() or run_once:
                         break
 
-                    next_run = sched.next_cycle_time()
+                    next_run = sched.next_cycle_time(crypto_24_7=crypto_24_7)
                     wait_min = int((next_run - sched.now_local()).total_seconds() / 60)
                     logger.info(
                         "Next cycle at %s (in %d min).",
@@ -999,7 +1016,7 @@ class HedgeFundSession:
                     display.set_waiting(next_run)
                     sched._sleep_until(next_run)
                 else:
-                    next_run = sched.next_cycle_time()
+                    next_run = sched.next_cycle_time(crypto_24_7=crypto_24_7)
                     wait_min = int((next_run - sched.now_local()).total_seconds() / 60)
                     logger.info(
                         "Market closed. Next cycle at %s (in %d min).",

@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 TZ = ZoneInfo("America/Los_Angeles")
 
+_CRYPTO_SUFFIXES = ("-USD", "-USDT", "-USDC", "-BTC", "-ETH", "-EUR", "-GBP")
+
 _shutdown_requested = False
 _force_exit_on_next_signal = False
 
@@ -46,28 +48,22 @@ def now_local() -> datetime:
     return datetime.now(TZ)
 
 
-def is_market_open(dt: Optional[datetime] = None) -> bool:
-    """Return True if *dt* falls within the trading window on a weekday.
+def is_crypto_ticker(ticker: str) -> bool:
+    """Return True when *ticker* uses a crypto pair suffix (e.g. ``BTC-USD``)."""
+    upper = ticker.strip().upper()
+    return any(upper.endswith(suffix) for suffix in _CRYPTO_SUFFIXES)
 
-    Saturday = weekday 5, Sunday = 6.
-    """
-    dt = dt or now_local()
-    if dt.weekday() >= 5:
+
+def is_crypto_only_watchlist(tickers: list[str]) -> bool:
+    """Return True when every watchlist ticker is crypto (24/7 scheduling applies)."""
+    if not tickers:
         return False
-    return MARKET_OPEN_HOUR <= dt.hour < MARKET_CLOSE_HOUR
+    return all(is_crypto_ticker(ticker) for ticker in tickers)
 
 
-def next_cycle_time() -> datetime:
-    """Return the next CYCLE_INTERVAL_MINUTES slot that falls inside market hours.
-
-    Snaps forward to the nearest N-minute boundary, then walks ahead until it
-    lands inside the trading window.  Walks forward at most 7 days; raises
-    ``RuntimeError`` if no slot is found (misconfigured window).
-    """
-    now = now_local()
+def _next_interval_boundary(now: datetime) -> datetime:
+    """Snap forward from *now* to the next cycle interval boundary."""
     interval = timedelta(minutes=CYCLE_INTERVAL_MINUTES)
-
-    # Round up to the next interval boundary
     elapsed_minutes = now.minute + now.second / 60 + now.microsecond / 60_000_000
     slots_done = int(elapsed_minutes // CYCLE_INTERVAL_MINUTES)
     next_slot = now.replace(second=0, microsecond=0).replace(
@@ -77,6 +73,45 @@ def next_cycle_time() -> datetime:
         next_slot = next_slot.replace(minute=0) + timedelta(
             hours=(slots_done + 1) * CYCLE_INTERVAL_MINUTES // 60
         )
+    return next_slot
+
+
+def is_market_open(
+    dt: Optional[datetime] = None,
+    *,
+    crypto_24_7: bool = False,
+) -> bool:
+    """Return True if *dt* falls within the trading window on a weekday.
+
+    When ``crypto_24_7`` is True (crypto-only watchlist), the window is always
+    open — crypto markets trade around the clock.
+
+    Saturday = weekday 5, Sunday = 6.
+    """
+    if crypto_24_7:
+        return True
+    dt = dt or now_local()
+    if dt.weekday() >= 5:
+        return False
+    return MARKET_OPEN_HOUR <= dt.hour < MARKET_CLOSE_HOUR
+
+
+def next_cycle_time(*, crypto_24_7: bool = False) -> datetime:
+    """Return the next CYCLE_INTERVAL_MINUTES slot that falls inside market hours.
+
+    Snaps forward to the nearest N-minute boundary, then walks ahead until it
+    lands inside the trading window.  Walks forward at most 7 days; raises
+    ``RuntimeError`` if no slot is found (misconfigured window).
+
+    Crypto-only watchlists skip the weekday/hour window and schedule every
+    ``CYCLE_INTERVAL_MINUTES`` around the clock.
+    """
+    now = now_local()
+    interval = timedelta(minutes=CYCLE_INTERVAL_MINUTES)
+
+    next_slot = _next_interval_boundary(now)
+    if crypto_24_7:
+        return next_slot
 
     # Walk forward until the slot is inside market hours
     max_slots = int(7 * 24 * 60 / CYCLE_INTERVAL_MINUTES)
@@ -139,13 +174,20 @@ def setup_signals() -> None:
 # ------------------------------------------------------------------
 
 
-def run_scheduler(cycle_fn: Callable[[], None], run_once: bool = False) -> None:
+def run_scheduler(
+    cycle_fn: Callable[[], None],
+    run_once: bool = False,
+    *,
+    crypto_24_7: bool = False,
+) -> None:
     """Start the main scheduler loop.
 
     Args:
         cycle_fn: Zero-argument callable executed each hour during market hours.
         run_once: When True, execute one cycle immediately and return (useful for
             ``--run-now`` testing).
+        crypto_24_7: When True, run every interval with no weekday/hour window
+            (crypto-only watchlists).
     """
     global _shutdown_requested, _force_exit_on_next_signal
     _shutdown_requested = False
@@ -162,17 +204,24 @@ def run_scheduler(cycle_fn: Callable[[], None], run_once: bool = False) -> None:
             logger.warning("Interrupted during --run-now cycle.")
         return
 
-    logger.info(
-        "Hedge Fund Manager started — trading window %02d:00–%02d:00 "
-        "America/Los_Angeles (Mon–Fri)  |  Ctrl+C once = graceful stop, twice = force quit",
-        MARKET_OPEN_HOUR,
-        MARKET_CLOSE_HOUR,
-    )
+    if crypto_24_7:
+        logger.info(
+            "Hedge Fund Manager started — crypto watchlist, running 24/7 "
+            "(every %d min)  |  Ctrl+C once = graceful stop, twice = force quit",
+            CYCLE_INTERVAL_MINUTES,
+        )
+    else:
+        logger.info(
+            "Hedge Fund Manager started — trading window %02d:00–%02d:00 "
+            "America/Los_Angeles (Mon–Fri)  |  Ctrl+C once = graceful stop, twice = force quit",
+            MARKET_OPEN_HOUR,
+            MARKET_CLOSE_HOUR,
+        )
 
     while not _shutdown_requested:
         now = now_local()
 
-        if is_market_open(now):
+        if is_market_open(now, crypto_24_7=crypto_24_7):
             logger.info(
                 "=== Cycle starting at %s ===",
                 now.strftime("%Y-%m-%d %H:%M:%S %Z"),
@@ -188,7 +237,7 @@ def run_scheduler(cycle_fn: Callable[[], None], run_once: bool = False) -> None:
             if _shutdown_requested:
                 break
 
-            next_run = next_cycle_time()
+            next_run = next_cycle_time(crypto_24_7=crypto_24_7)
             wait_min = (next_run - now_local()).total_seconds() / 60
             logger.info(
                 "Cycle complete. Next cycle at %s (in %.0f min).",
@@ -197,7 +246,7 @@ def run_scheduler(cycle_fn: Callable[[], None], run_once: bool = False) -> None:
             )
             _sleep_until(next_run)
         else:
-            next_run = next_cycle_time()
+            next_run = next_cycle_time(crypto_24_7=crypto_24_7)
             wait_min = (next_run - now).total_seconds() / 60
             logger.info(
                 "Market is closed. Next open: %s (in %.0f min).",

@@ -5,7 +5,9 @@ wrapper that parses arguments, creates a session, and delegates.
 
 Usage
 -----
-    # Start the daily loop (blocks; 6 AM–3 PM PST, Mon–Fri)
+    # Start the scheduler loop (blocks)
+    #   crypto-only watchlist → 24/7, every hour
+    #   stocks / mixed        → 6 AM–5 PM America/Los_Angeles, Mon–Fri
     python -m hedge_fund.main
 
     # Single immediate cycle — great for testing
