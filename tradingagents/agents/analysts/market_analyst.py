@@ -1,3 +1,4 @@
+from langchain_core.messages import AIMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from tradingagents.agents.utils.agent_utils import (
     get_instrument_context_from_state,
@@ -87,12 +88,31 @@ Rules:
             ]
         )
 
+        # Tool-round budget: once exhausted, force a final report from the
+        # data gathered so far instead of letting the indicator loop spiral
+        # into many sequential LLM+data round trips.
+        max_tool_rounds = get_config().get("max_tool_rounds")
+        rounds_used = sum(
+            1
+            for m in state["messages"]
+            if isinstance(m, AIMessage) and getattr(m, "tool_calls", None)
+        )
+        budget_exhausted = (
+            max_tool_rounds is not None and rounds_used >= int(max_tool_rounds)
+        )
+        if budget_exhausted:
+            system_message += (
+                "\n\nTOOL BUDGET EXHAUSTED: you may NOT call any more tools."
+                " Write your final report now using only the data already"
+                " gathered above."
+            )
+
         prompt = prompt.partial(system_message=system_message)
         prompt = prompt.partial(tool_names=", ".join([tool.name for tool in tools]))
         prompt = prompt.partial(current_date=current_date)
         prompt = prompt.partial(instrument_context=instrument_context)
 
-        chain = prompt | llm.bind_tools(tools)
+        chain = prompt | (llm if budget_exhausted else llm.bind_tools(tools))
 
         result = chain.invoke(state["messages"])
 

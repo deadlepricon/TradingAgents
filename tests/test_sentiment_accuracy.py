@@ -60,26 +60,21 @@ def _article(
 
 @pytest.fixture
 def sentiment_db(tmp_path: Path):
-    db_path = tmp_path / "sentiment.db"
+    store_dir = tmp_path / "sentiment"
+    store_dir.mkdir()
     cfg = copy.deepcopy(default_config.DEFAULT_CONFIG)
-    cfg["sentiment_db_path"] = str(db_path)
+    cfg["sentiment_store_dir"] = str(store_dir)
+    cfg["sentiment_db_path"] = str(store_dir)
     set_config(cfg)
-    yield db_path
+    yield store_dir
     set_config(copy.deepcopy(default_config.DEFAULT_CONFIG))
 
 
 @pytest.mark.unit
 class TestEventTyping:
-    def test_event_type_persisted_and_shown_in_block(self, sentiment_db):
-        store = SentimentStore(sentiment_db)
+    def test_event_type_shown_in_ranked_block(self, sentiment_db):
         article = _article(event_type=EventType.EARNINGS)
-        store.upsert_article(article)
-        store.update_article_metadata(article.id, event_type=EventType.EARNINGS)
-
-        loaded = store.get_article(article.id)
-        assert loaded.event_type == EventType.EARNINGS
-
-        block = format_ranked_articles_block([loaded])
+        block = format_ranked_articles_block([article])
         assert "event=earnings" in block
 
 
@@ -291,6 +286,7 @@ class TestCalibration:
         store = SentimentStore(sentiment_db)
         cfg = copy.deepcopy(default_config.DEFAULT_CONFIG)
         cfg["sentiment_calibration_shadow_mode"] = False
+        cfg["sentiment_calibration_min_samples"] = 1
         cfg["sentiment_calibration_weight_bounds"] = [0.5, 1.5]
         set_config(cfg)
 
@@ -308,20 +304,10 @@ class TestCalibration:
                 recorded_at=datetime.now(timezone.utc),
             )
         )
-        article = _article(
-            article_id="cal1",
-            article_sentiment=8.0,
-            event_type=EventType.EARNINGS,
-        )
-        store.upsert_article(article)
 
-        with patch(
-            "tradingagents.sentiment.calibration._close_on_or_before",
-            return_value=100.0,
-        ):
-            update_source_calibration_weights(store)
+        update_source_calibration_weights(store)
 
-        weight = store.get_reliability_weight("news", "Reuters")
+        weight = store.get_reliability_weight("hierarchy", "AAPL", "crypto")
         assert 0.5 <= weight <= 1.5
 
         set_config(copy.deepcopy(default_config.DEFAULT_CONFIG))

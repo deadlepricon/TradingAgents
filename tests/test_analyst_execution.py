@@ -3,6 +3,7 @@ import unittest
 from tradingagents.graph.analyst_execution import (
     AnalystWallTimeTracker,
     build_analyst_execution_plan,
+    build_analyst_waves,
     get_initial_analyst_node,
     sync_analyst_tracker_from_chunk,
 )
@@ -32,6 +33,41 @@ class AnalystExecutionPlanTests(unittest.TestCase):
         self.assertEqual(
             get_initial_analyst_node(plan),
             "Fundamentals Analyst",
+        )
+
+    def test_waves_market_alone_then_rest_when_social_present(self):
+        """Sentiment reads market_report — keep market in wave 1 alone."""
+        plan = build_analyst_execution_plan(
+            ["market", "social", "news", "fundamentals"], concurrency_limit=4
+        )
+
+        waves = build_analyst_waves(plan)
+
+        self.assertEqual(
+            [[spec.key for spec in wave] for wave in waves],
+            [["market"], ["social", "news", "fundamentals"]],
+        )
+
+    def test_waves_chunked_by_concurrency_limit(self):
+        plan = build_analyst_execution_plan(
+            ["market", "social", "news", "fundamentals"], concurrency_limit=2
+        )
+
+        waves = build_analyst_waves(plan)
+
+        self.assertEqual(
+            [[spec.key for spec in wave] for wave in waves],
+            [["market"], ["social", "news"], ["fundamentals"]],
+        )
+
+    def test_waves_sequential_when_limit_is_one(self):
+        plan = build_analyst_execution_plan(["market", "news"], concurrency_limit=1)
+
+        waves = build_analyst_waves(plan)
+
+        self.assertEqual(
+            [[spec.key for spec in wave] for wave in waves],
+            [["market"], ["news"]],
         )
 
     def test_social_key_displays_as_sentiment_analyst(self):

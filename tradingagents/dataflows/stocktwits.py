@@ -78,12 +78,61 @@ def fetch_stocktwits_messages_raw(
         results.append({
             "title": f"@{user}: {body[:120]}",
             "summary": body,
-            "url": f"https://stocktwits.com/symbol/{resolved}",
+            # Unique per message — the symbol stream URL alone collides for all posts.
+            "url": (
+                f"https://stocktwits.com/{resolved}/message/{m.get('id')}"
+                if m.get("id") is not None
+                else f"https://stocktwits.com/{resolved}/message/{user}/{created}"
+            ),
             "publisher": "StockTwits",
             "pub_date": pub_date,
-            "engagement": {"sentiment_tag": sentiment, "username": user},
+            "engagement": {
+                "sentiment_tag": sentiment,
+                "username": user,
+                "message_id": m.get("id"),
+            },
         })
     return results
+
+
+def format_stocktwits_raw(messages: list[dict], ticker: str) -> str:
+    """Format structured StockTwits rows (from ``fetch_stocktwits_messages_raw``)."""
+    if not messages:
+        return f"<no StockTwits messages found for ${ticker.upper()}>"
+
+    lines = []
+    bullish = bearish = unlabeled = 0
+    for m in messages:
+        eng = m.get("engagement") or {}
+        sentiment = eng.get("sentiment_tag")
+        user = eng.get("username") or "?"
+        pub = m.get("pub_date")
+        created = pub.isoformat() if hasattr(pub, "isoformat") else (pub or "")
+        body = (m.get("summary") or "").replace("\n", " ").strip()
+        if len(body) > 280:
+            body = body[:280] + "…"
+
+        if sentiment == "Bullish":
+            bullish += 1
+            tag = "Bullish"
+        elif sentiment == "Bearish":
+            bearish += 1
+            tag = "Bearish"
+        else:
+            unlabeled += 1
+            tag = "no-label"
+        lines.append(f"[{created} · @{user} · {tag}] {body}")
+
+    total = bullish + bearish + unlabeled
+    bull_pct = round(100 * bullish / total) if total else 0
+    bear_pct = round(100 * bearish / total) if total else 0
+    summary = (
+        f"Bullish: {bullish} ({bull_pct}%) · "
+        f"Bearish: {bearish} ({bear_pct}%) · "
+        f"Unlabeled: {unlabeled} · "
+        f"Total: {total} most-recent messages"
+    )
+    return summary + "\n\n" + "\n".join(lines)
 
 
 def fetch_stocktwits_messages(ticker: str, limit: int = 30, timeout: float = 10.0) -> str:

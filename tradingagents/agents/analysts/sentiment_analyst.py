@@ -38,8 +38,6 @@ from tradingagents.agents.utils.structured import (
     bind_structured,
     invoke_structured_or_freetext,
 )
-from tradingagents.dataflows.reddit import fetch_reddit_posts
-from tradingagents.dataflows.stocktwits import fetch_stocktwits_messages
 from tradingagents.sentiment.pipeline import run_sentiment_pipeline
 
 
@@ -63,25 +61,23 @@ def create_sentiment_analyst(llm):
         start_date = _seven_days_back(end_date)
         instrument_context = get_instrument_context_from_state(state)
 
-        # Run persistent ingest → rank → rollup pipeline (stores articles in
-        # SQLite and builds multi-horizon context). Live social fetch below
-        # captures the fast-moving pulse the store may lag.
+        # Hierarchical sentiment book (hour→day→week→month) + live social pulse.
+        # Pipeline fetches StockTwits/Reddit once and returns prompt blocks.
         pipeline = run_sentiment_pipeline(ticker, end_date, llm)
-        ranked_articles_block = pipeline["ranked_articles_block"]
-        horizon_block = pipeline["horizon_block"]
+        hierarchy_block = pipeline.get("hierarchy_block") or pipeline.get("horizon_block", "")
+        ranked_articles_block = pipeline.get("ranked_articles_block", "")
         signals_block = pipeline.get("signals_block", "")
         divergence_block = pipeline.get("divergence_block", "")
+        stocktwits_block = pipeline.get("stocktwits_block", "")
+        reddit_block = pipeline.get("reddit_block", "")
         market_snippet = (state.get("market_report") or "")[:600]
-
-        stocktwits_block = fetch_stocktwits_messages(ticker, limit=30)
-        reddit_block = fetch_reddit_posts(ticker)
 
         system_message = _build_system_message(
             ticker=ticker,
             start_date=start_date,
             end_date=end_date,
+            hierarchy_block=hierarchy_block,
             ranked_articles_block=ranked_articles_block,
-            horizon_block=horizon_block,
             signals_block=signals_block,
             divergence_block=divergence_block,
             stocktwits_block=stocktwits_block,
@@ -133,8 +129,8 @@ def _build_system_message(
     ticker: str,
     start_date: str,
     end_date: str,
+    hierarchy_block: str,
     ranked_articles_block: str,
-    horizon_block: str,
     signals_block: str,
     divergence_block: str,
     stocktwits_block: str,
@@ -150,23 +146,23 @@ def _build_system_message(
 {market_snippet}
 <end_of_market_excerpt>
 """
-    return f"""You are a financial market sentiment analyst. Your task is to produce a comprehensive sentiment report for {ticker} covering the period from {start_date} to {end_date}, drawing on ranked stored articles, multi-horizon sentiment context, contrarian signals, sentiment–price divergence, and live social data collected for you.
+    return f"""You are a financial market sentiment analyst. Your task is to produce a comprehensive sentiment report for {ticker} covering the period from {start_date} to {end_date}, drawing on the hierarchical sentiment book (hour → day → week → month), contrarian signals, sentiment–price divergence, and live social data collected for you.
 
 ## Data sources (pre-fetched, in this prompt)
 
-### Ranked articles — importance-weighted store (news + social history)
-Articles are pre-ranked by rule-based signals and LLM importance scores. Weight higher-importance items more heavily in your conclusions. Event-typed catalysts outweigh opinion posts.
+### Hierarchical sentiment book — primary historical context
+This is the durable sentiment memory for {ticker}. Hours roll into days, days into month-weeks (W1–W5), weeks into months. Prefer higher levels for regime; use recent hours for the pulse.
+
+<start_of_hierarchy>
+{hierarchy_block}
+<end_of_hierarchy>
+
+### Current-cycle headlines (ephemeral — not stored long-term)
+Top items from this fetch only; use as supporting detail under the hierarchy.
 
 <start_of_ranked_articles>
 {ranked_articles_block}
 <end_of_ranked_articles>
-
-### Multi-horizon sentiment — daily / weekly / monthly / quarterly rollups
-Longer horizons reveal regime and narrative shifts beyond the 7-day window.
-
-<start_of_horizons>
-{horizon_block}
-<end_of_horizons>
 
 ### Contrarian / retail extreme signals
 <start_of_signals>
@@ -194,29 +190,29 @@ Community discussion. Engagement signal via upvote score and comment count. Subr
 
 ## How to analyze this data (best practices)
 
-1. **Start with the multi-horizon block.** Compare daily vs weekly vs monthly vs quarterly scores. A bullish daily read against a bearish quarterly backdrop is a different signal than aligned bullishness across all horizons.
+1. **Start with the hierarchy.** Compare recent hours → today → current week slot → month. A bullish hour against a bearish month is a different signal than aligned bullishness across all levels.
 
-2. **Weight ranked articles by importance and relevance scores.** High-importance news events outweigh low-relevance social noise. Cite specific ranked articles as evidence.
+2. **Treat week/month summaries as regime.** Day and hour buckets are noisier; use them for timing and catalysts, not for the base bias.
 
-3. **Read the StockTwits Bullish/Bearish ratio as a leading retail-sentiment signal.** A 70/30 bullish/bearish split is moderately bullish; ≥90/10 may indicate over-extension and contrarian risk; 50/50 is uncertainty. Sample size matters — base rates on the actual message count, not percentages alone.
+3. **Weight current-cycle headlines as supporting evidence only.** They refresh every run and are not the durable memory — the hierarchy is.
 
-4. **Look for cross-source divergences.** If stored news framing is bearish but live StockTwits is overwhelmingly bullish, that mismatch is itself a signal — it can mean retail is leaning into a thesis the news flow hasn't caught up to (or vice versa, that retail is chasing while institutions are cautious).
+4. **Read the StockTwits Bullish/Bearish ratio as a leading retail-sentiment signal.** A 70/30 bullish/bearish split is moderately bullish; ≥90/10 may indicate over-extension and contrarian risk; 50/50 is uncertainty. Sample size matters — base rates on the actual message count, not percentages alone.
 
-5. **Weight Reddit posts by engagement.** A 400-upvote / 200-comment thread reflects community attention; a 3-upvote post is noise. Read the body excerpts for context — the title alone often misleads.
+5. **Look for cross-source divergences.** If the hierarchy is bearish but live StockTwits is overwhelmingly bullish, that mismatch is itself a signal.
 
-6. **Distinguish opinion from event.** A news headline ("Nvidia announces $500M Corning deal") is an event; a StockTwits post ("buying NVDA, this is going to moon") is opinion. Both are inputs but should be weighted differently in your conclusions. Prefer event-typed articles over opinion in your final read.
+6. **Weight Reddit posts by engagement.** A 400-upvote / 200-comment thread reflects community attention; a 3-upvote post is noise.
 
-7. **Contrarian extremes are contrarian risk, not auto-direction.** When retail_extreme_bullish or retail_extreme_bearish flags appear, note crowded positioning — do not automatically fade or follow.
+7. **Distinguish opinion from event.** News headlines are events; StockTwits posts are often opinion. Prefer catalysts in your final read.
 
-8. **Use divergence context.** Bullish sentiment with falling price warrants caution; bearish sentiment with rising price may indicate a squeeze. Include a "Horizon + divergence context" paragraph citing weekly/monthly trends and the divergence label.
+8. **Contrarian extremes are contrarian risk, not auto-direction.** When retail_extreme_bullish or retail_extreme_bearish flags appear, note crowded positioning — do not automatically fade or follow.
 
-9. **Identify recurring narrative themes.** What topic keeps coming up across sources and horizons? That's the dominant narrative driving current sentiment.
+9. **Use divergence context.** Bullish sentiment with falling price warrants caution; bearish sentiment with rising price may indicate a squeeze. Include a "Horizon + divergence context" paragraph citing week/month trends and the divergence label.
 
-10. **Be honest about data limits.** If StockTwits returned only a handful of messages, or one or more sources returned an "<unavailable>" placeholder, the sentiment read is less robust — flag this explicitly in the `confidence` field and the narrative. If the sources are silent on a given subreddit, say so.
+10. **Identify recurring narrative themes** from the hierarchy theme lists. What keeps showing up across days and weeks?
 
-11. **Identify catalysts and risks** that emerge across sources — news of upcoming earnings, product launches, competitive threats, macro headlines, etc.
+11. **Be honest about data limits.** If StockTwits returned only a handful of messages, or hierarchy buckets are sparse, flag this in `confidence` and the narrative.
 
-12. **Past sentiment is not predictive.** Frame your conclusions as signal for the trader to weigh alongside fundamentals and technicals, not as a price call. Include a brief "Horizon context" paragraph in the narrative citing W/M/Q trends.
+12. **Past sentiment is not predictive.** Frame conclusions as signal for the trader to weigh alongside fundamentals and technicals, not as a price call.
 
 ## Output fields
 

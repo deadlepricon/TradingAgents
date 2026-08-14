@@ -5,17 +5,39 @@ calls an LLM once with structured output to produce a list of buy / sell / hold
 orders for the current cycle.
 """
 
+import json
 import logging
+import re
 from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
+from tradingagents.agents.utils.structured import bind_structured
 from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.llm_clients import create_llm_client
 
-from hedge_fund.config import MAX_POSITION_PCT
+from hedge_fund.config import MAX_GROSS_SHORT_PCT, MAX_POSITION_PCT
 
 logger = logging.getLogger(__name__)
+
+_JSON_FALLBACK_SUFFIX = """
+
+---
+Return ONLY valid JSON (no markdown fences, no commentary) with this exact shape:
+{
+  "orders": [
+    {
+      "ticker": "AAPL",
+      "action": "buy",
+      "pct_of_portfolio": 10,
+      "reasoning": "Brief reason"
+    }
+  ],
+  "overall_thesis": "2-3 sentence portfolio strategy",
+  "market_outlook": "1-2 sentence market view"
+}
+Include one order per watchlist ticker. Actions: buy, sell, short, cover, hold.
+"""
 
 # Human-readable sentiment label for each TradingAgents rating
 _RATING_SENTIMENT: Dict[str, str] = {
@@ -81,8 +103,9 @@ class HedgeFundManager:
 
     Risk rules are enforced as a post-processing step regardless of what the
     LLM returns:
-      - Buys are capped at ``MAX_POSITION_PCT`` (including existing exposure).
-      - Sells are silently converted to hold when no position exists.
+      - Buys / shorts are capped at ``MAX_POSITION_PCT`` (including existing exposure).
+      - Gross short notional is capped at ``MAX_GROSS_SHORT_PCT`` of portfolio value.
+      - Sells / covers of protected positions are converted to hold.
     """
 
     def __init__(self, config: Optional[dict] = None) -> None:
@@ -152,25 +175,57 @@ class HedgeFundManager:
             portfolio_snapshot, signals, trade_date, current_prices=current_prices
         )
         try:
-            structured_llm = self._llm.with_structured_output(ManagerDecision)
-            decision: ManagerDecision = structured_llm.invoke(prompt)
+            decision = self._invoke_decision(prompt)
             return self._apply_risk_rules(decision, portfolio_snapshot)
         except Exception as exc:
             logger.error(
                 "Manager LLM call failed (%s) — defaulting to hold all positions", exc
             )
-            return ManagerDecision(
-                orders=[
-                    Order(
-                        ticker=t,
-                        action="hold",
-                        reasoning="LLM call failed — holding as a precaution.",
-                    )
-                    for t in signals
-                ],
-                overall_thesis="Unable to generate analysis due to LLM error.",
-                market_outlook="Unknown — analysis unavailable this cycle.",
-            )
+            return self._hold_all_decision(signals)
+
+    def _invoke_decision(self, prompt: str) -> ManagerDecision:
+        """Run structured output first; fall back to free-text JSON on failure."""
+        structured_llm = bind_structured(
+            self._llm, ManagerDecision, "Hedge Fund Manager"
+        )
+        if structured_llm is not None:
+            try:
+                result = structured_llm.invoke(prompt)
+                if isinstance(result, ManagerDecision):
+                    return result
+                logger.warning(
+                    "Hedge Fund Manager: structured output returned %s; "
+                    "retrying once as free text",
+                    type(result).__name__,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Hedge Fund Manager: structured-output invocation failed (%s); "
+                    "retrying once as free text",
+                    exc,
+                )
+
+        response = self._llm.invoke(prompt + _JSON_FALLBACK_SUFFIX)
+        content = getattr(response, "content", response)
+        if not isinstance(content, str):
+            content = str(content)
+        return _parse_decision_json(content)
+
+    @staticmethod
+    def _hold_all_decision(signals: Dict[str, dict]) -> ManagerDecision:
+        """Safe fallback when every LLM path fails."""
+        return ManagerDecision(
+            orders=[
+                Order(
+                    ticker=t,
+                    action="hold",
+                    reasoning="LLM call failed — holding as a precaution.",
+                )
+                for t in signals
+            ],
+            overall_thesis="Unable to generate analysis due to LLM error.",
+            market_outlook="Unknown — analysis unavailable this cycle.",
+        )
 
     # ------------------------------------------------------------------
     # Prompt construction
@@ -236,6 +291,15 @@ class HedgeFundManager:
                     f"Value ${mv:,.2f} ({pos_pct:.1f}%) | "
                     f"Unrealized P&L {unr_str}"
                 )
+                plan = pos.get("plan")
+                if plan:
+                    lines.append(
+                        f"    ★ PROTECTED — SL ${plan['stop_loss']:,.2f} | "
+                        f"TP ${plan['take_profit']:,.2f} | "
+                        f"NO discretionary sell"
+                    )
+                    if plan.get("entry_reason"):
+                        lines.append(f"    Entry reason: {self._clip(plan['entry_reason'], 200)}")
         else:
             lines.append("  (no open long positions)")
 
@@ -259,6 +323,15 @@ class HedgeFundManager:
                     f"Cover cost ${liability:,.2f} ({pos_pct:.1f}%) | "
                     f"Unrealized P&L {unr_str}"
                 )
+                plan = pos.get("plan")
+                if plan:
+                    lines.append(
+                        f"    ★ PROTECTED — SL ${plan['stop_loss']:,.2f} | "
+                        f"TP ${plan['take_profit']:,.2f} | "
+                        f"NO discretionary cover"
+                    )
+                    if plan.get("entry_reason"):
+                        lines.append(f"    Entry reason: {self._clip(plan['entry_reason'], 200)}")
         else:
             lines.append("  (no open short positions)")
 
@@ -357,14 +430,17 @@ class HedgeFundManager:
             "  - For 'buy' AND 'short' you MUST specify pct_of_portfolio "
             f"(integer 1–{max_pct:.0f})",
             "  - Cannot hold both a long AND a short on the same ticker simultaneously",
+            "  - Open positions with stop/take-profit rules are PROTECTED — you CANNOT",
+            "    sell or cover them. Exits happen automatically when price hits SL or TP.",
             "",
             "Guidelines:",
             "  - Buy/Overweight signal → buy if not already positioned",
-            "  - Sell/Underweight signal → sell if long; OR open short if flat (bearish conviction)",
+            "  - Sell/Underweight signal on a flat ticker → open short (bearish conviction)",
             "  - Strong Sell signal + no long position → short to profit from the downside",
             "  - Hold signal → hold existing position, or stay flat if none",
-            "  - Cover a short when signal turns bullish or price reaches your target",
-            "  - Be decisive — a flat portfolio on a strong Sell signal is a missed opportunity",
+            "  - NEVER sell a long or cover a short just because price moved against you —",
+            "    the position's stop-loss handles that automatically",
+            "  - You may only open NEW positions (buy/short) or hold — not close protected ones",
         ]
 
         return "\n".join(lines)
@@ -409,7 +485,17 @@ class HedgeFundManager:
                         order.pct_of_portfolio = min(order.pct_of_portfolio, headroom)
 
             elif order.action == "sell":
-                if order.ticker not in long_positions:
+                pos = long_positions.get(order.ticker)
+                if pos and pos.get("plan"):
+                    plan = pos["plan"]
+                    order.action = "hold"
+                    order.reasoning = (
+                        f"Protected long in {order.ticker} — exits only at "
+                        f"stop ${plan['stop_loss']:,.2f} or "
+                        f"take-profit ${plan['take_profit']:,.2f}. "
+                        f"Manager cannot discretionary sell."
+                    )
+                elif order.ticker not in long_positions:
                     order.action = "hold"
                     order.reasoning = (
                         f"No open long position in {order.ticker} — converted to hold."
@@ -438,8 +524,35 @@ class HedgeFundManager:
                     else:
                         order.pct_of_portfolio = min(order.pct_of_portfolio, headroom)
 
+                    # Portfolio-level gross short cap
+                    gross = snapshot.get("total_short_liability") or 0.0
+                    max_gross = total * MAX_GROSS_SHORT_PCT
+                    gross_headroom_pct = (
+                        ((max_gross - gross) / total * 100) if total > 0 else 0.0
+                    )
+                    if order.action == "short" and gross_headroom_pct <= 0:
+                        order.action = "hold"
+                        order.reasoning = (
+                            f"Gross short exposure at cap "
+                            f"({gross / total * 100:.1f}% of portfolio) — hold."
+                        )
+                    elif order.action == "short":
+                        order.pct_of_portfolio = min(
+                            order.pct_of_portfolio, gross_headroom_pct
+                        )
+
             elif order.action == "cover":
-                if order.ticker not in short_positions:
+                pos = short_positions.get(order.ticker)
+                if pos and pos.get("plan"):
+                    plan = pos["plan"]
+                    order.action = "hold"
+                    order.reasoning = (
+                        f"Protected short in {order.ticker} — exits only at "
+                        f"stop ${plan['stop_loss']:,.2f} or "
+                        f"take-profit ${plan['take_profit']:,.2f}. "
+                        f"Manager cannot discretionary cover."
+                    )
+                elif order.ticker not in short_positions:
                     order.action = "hold"
                     order.reasoning = (
                         f"No open short position in {order.ticker} — converted to hold."
@@ -449,3 +562,25 @@ class HedgeFundManager:
 
         decision.orders = clean_orders
         return decision
+
+
+def _extract_json_blob(text: str) -> str:
+    """Pull a JSON object out of model output (fenced or bare)."""
+    text = (text or "").strip()
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    if fenced:
+        return fenced.group(1).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return text[start : end + 1]
+    return text
+
+
+def _parse_decision_json(text: str) -> ManagerDecision:
+    """Parse a ``ManagerDecision`` from free-text JSON."""
+    blob = _extract_json_blob(text)
+    try:
+        return ManagerDecision.model_validate_json(blob)
+    except ValidationError as exc:
+        raise ValueError(f"invalid ManagerDecision JSON: {exc}") from exc

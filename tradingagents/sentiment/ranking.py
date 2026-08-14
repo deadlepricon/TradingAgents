@@ -41,13 +41,53 @@ def make_article_id(
     title: str = "",
     published_at: Optional[datetime] = None,
 ) -> str:
-    """Stable dedup key from URL or source+title+date fallback."""
-    if url and url.strip():
-        key = url.strip().lower()
+    """Stable dedup key.
+
+    Prefer URL when it uniquely identifies the item. Symbol-stream URLs
+    (StockTwits) and empty URLs fall back to source|title|timestamp.
+    """
+    url_key = (url or "").strip().lower()
+    # StockTwits symbol pages are shared by every message — never use alone.
+    non_unique = (
+        not url_key
+        or "/symbol/" in url_key
+        or url_key.rstrip("/").endswith("stocktwits.com")
+    )
+    if not non_unique:
+        key = url_key
     else:
         pub = published_at.isoformat() if published_at else ""
-        key = f"{source}|{title.strip().lower()}|{pub}"
+        key = f"{source}|{title.strip().lower()}|{pub}|{url_key}"
     return hashlib.sha256(key.encode()).hexdigest()[:32]
+
+
+_BULLISH_TOKENS = frozenset({
+    "surge", "surges", "rally", "rallies", "soar", "soars", "jump", "jumps",
+    "gain", "gains", "bullish", "breakout", "record high", "all-time high",
+    "beats", "beat estimates", "upgrade", "upgraded", "inflow", "inflows",
+    "adoption", "approval", "approves", "moon", "pump", "buy the dip",
+})
+_BEARISH_TOKENS = frozenset({
+    "plunge", "plunges", "crash", "crashes", "selloff", "sell-off", "drop",
+    "drops", "fall", "falls", "bearish", "breakdown", "downgrade", "downgraded",
+    "outflow", "outflows", "hack", "lawsuit", "ban", "banned", "default",
+    "misses", "miss estimates", "liquidation", "liquidations", "fear",
+})
+
+
+def infer_text_sentiment(text: str) -> float:
+    """Heuristic 0–10 polarity from headline/body keywords (5.0 = neutral)."""
+    lower = (text or "").lower()
+    if not lower.strip():
+        return 5.0
+    bull = sum(1 for t in _BULLISH_TOKENS if t in lower)
+    bear = sum(1 for t in _BEARISH_TOKENS if t in lower)
+    if bull == 0 and bear == 0:
+        return 5.0
+    # Map net signal into roughly 2..8
+    net = bull - bear
+    score = 5.0 + max(-3.0, min(3.0, net * 1.0))
+    return round(score, 2)
 
 
 def _ticker_aliases(ticker: str) -> set[str]:
@@ -164,6 +204,8 @@ def _render_batch_prompt(ticker: str, articles: list[StoredArticle]) -> list:
         "Return a score entry for every article id listed. "
         "importance_score: how market-moving or noteworthy (1=trivial, 10=major catalyst). "
         "relevance_score: how directly related to the ticker (1=tangential, 10=core). "
+        "sentiment_score: directional tone toward the ticker from 0 (max bearish) to 10 "
+        "(max bullish); 5 is neutral. "
         "event_type: classify each article as one of earnings (results/guidance), macro "
         "(Fed/rates/GDP), regulatory (SEC/law), product (launch/deal), rumor (unverified), "
         "opinion (retail take), or other."
@@ -180,22 +222,14 @@ def score_articles_with_llm(
     batch_size: int = 8,
     store: Optional[SentimentStore] = None,
 ) -> list[StoredArticle]:
-    """LLM-score top articles; skip those already scored unless content changed."""
+    """LLM-score top articles in memory (no article corpus on disk)."""
     if not llm or not articles:
         return articles
 
-    store = store or SentimentStore()
+    # ``store`` kept for call-site compatibility; scoring is ephemeral.
+    _ = store
     structured_llm = bind_structured(llm, ArticleScoreBatch, "Sentiment Article Scorer")
-    to_score = []
-    for article in articles:
-        existing = store.get_article(article.id)
-        if existing and existing.importance_score is not None:
-            article.importance_score = existing.importance_score
-            article.relevance_score = existing.relevance_score
-            article.score_rationale = existing.score_rationale
-            article.event_type = existing.event_type
-        else:
-            to_score.append(article)
+    to_score = [a for a in articles if a.importance_score is None]
 
     for i in range(0, len(to_score), batch_size):
         batch = to_score[i : i + batch_size]
@@ -206,7 +240,6 @@ def score_articles_with_llm(
                 scores = result.scores
             else:
                 response = llm.invoke(messages)
-                # Free-text fallback: no structured parse; skip scoring this batch
                 logger.warning("Sentiment scorer: no structured output; skipping batch")
                 continue
         except Exception as exc:
@@ -222,13 +255,8 @@ def score_articles_with_llm(
             article.relevance_score = scored.relevance_score
             article.score_rationale = scored.one_line_rationale
             article.event_type = scored.event_type
-            store.update_article_metadata(
-                article.id,
-                importance_score=scored.importance_score,
-                relevance_score=scored.relevance_score,
-                score_rationale=scored.one_line_rationale,
-                event_type=scored.event_type,
-            )
+            if scored.sentiment_score is not None:
+                article.article_sentiment = scored.sentiment_score
 
     articles.sort(
         key=lambda a: (a.importance_score or 0) * 0.6 + a.rule_score * 10 * 0.4,

@@ -203,6 +203,49 @@ def fetch_reddit_posts_raw(
     return results
 
 
+def format_reddit_raw(posts: list[dict], ticker: str) -> str:
+    """Format structured Reddit rows (from ``fetch_reddit_posts_raw``)."""
+    label = _search_context_label(ticker, reddit_search_query(ticker))
+    if not posts:
+        subs = reddit_subreddits(ticker)
+        return (
+            f"<no Reddit posts found mentioning {label} across "
+            f"{', '.join(f'r/{s}' for s in subs)} in the past 7 days>"
+        )
+
+    by_sub: dict[str, list[dict]] = {}
+    for p in posts:
+        sub = (p.get("engagement") or {}).get("subreddit") or "unknown"
+        by_sub.setdefault(sub, []).append(p)
+
+    blocks = []
+    for sub, sub_posts in by_sub.items():
+        header = f"r/{sub} — {len(sub_posts)} recent posts mentioning {label}:"
+        lines = [header]
+        for p in sub_posts:
+            title = (p.get("title") or "").replace("\n", " ").strip()
+            eng = p.get("engagement") or {}
+            score = eng.get("score")
+            comments = eng.get("num_comments")
+            pub = p.get("pub_date")
+            if hasattr(pub, "strftime"):
+                created_str = pub.strftime("%Y-%m-%d")
+            else:
+                created_str = "?"
+            meta = created_str
+            if score is not None and comments is not None:
+                meta += f" · {score:>4}↑ · {comments:>3}c"
+            selftext = (p.get("summary") or "").replace("\n", " ").strip()
+            if len(selftext) > 240:
+                selftext = selftext[:240] + "…"
+            lines.append(
+                f"  [{meta}] {title}"
+                + (f"\n    body excerpt: {selftext}" if selftext else "")
+            )
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
 def fetch_reddit_posts(
     ticker: str,
     subreddits: Iterable[str] | None = None,

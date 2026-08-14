@@ -29,6 +29,7 @@ from tradingagents.agents.utils.agent_utils import (
     resolve_instrument_identity,
     get_stock_data,
     get_indicators,
+    get_verified_market_snapshot,
     get_fundamentals,
     get_balance_sheet,
     get_cashflow,
@@ -118,6 +119,7 @@ class TradingAgentsGraph:
             self.tool_nodes,
             self.conditional_logic,
             analyst_concurrency_limit=self.config.get("analyst_concurrency_limit", 1),
+            max_recur_limit=self.config.get("max_recur_limit", 100),
         )
 
         self.propagator = Propagator(
@@ -163,6 +165,12 @@ class TradingAgentsGraph:
         if temperature is not None and temperature != "":
             kwargs["temperature"] = float(temperature)
 
+        # Hard per-call timeout so a hanging provider API call cannot stall
+        # an entire cycle. Forwarded to every provider client that accepts it.
+        llm_timeout = self.config.get("llm_timeout")
+        if llm_timeout:
+            kwargs["timeout"] = float(llm_timeout)
+
         return kwargs
 
     def _create_tool_nodes(self) -> Dict[str, ToolNode]:
@@ -174,6 +182,8 @@ class TradingAgentsGraph:
                     get_stock_data,
                     # Technical indicators
                     get_indicators,
+                    # Deterministic OHLCV + indicator snapshot (source of truth)
+                    get_verified_market_snapshot,
                 ]
             ),
             "social": ToolNode(
@@ -387,9 +397,17 @@ class TradingAgentsGraph:
 
         return final_state, self.process_signal(final_state["final_trade_decision"])
 
-    def _log_state(self, trade_date, final_state):
-        """Log the final state to a JSON file."""
-        self.log_states_dict[str(trade_date)] = {
+    def _log_state(self, trade_date, final_state, ticker=None):
+        """Log the final state to a JSON file.
+
+        ``ticker`` overrides ``self.ticker`` for the output path so concurrent
+        per-ticker runs sharing one graph instance write to the right place.
+
+        In-memory keys are ``ticker:date`` so parallel ticker analysis cannot
+        overwrite another ticker's slot before the dump.
+        """
+        ticker = ticker or self.ticker
+        state_log = {
             "company_of_interest": final_state["company_of_interest"],
             "trade_date": final_state["trade_date"],
             "market_report": final_state["market_report"],
@@ -418,16 +436,17 @@ class TradingAgentsGraph:
             "investment_plan": final_state["investment_plan"],
             "final_trade_decision": final_state["final_trade_decision"],
         }
+        self.log_states_dict[f"{ticker}:{trade_date}"] = state_log
 
         # Save to file. Reject ticker values that would escape the
         # results directory when joined as a path component.
-        safe_ticker = safe_ticker_component(self.ticker)
+        safe_ticker = safe_ticker_component(ticker)
         directory = Path(self.config["results_dir"]) / safe_ticker / "TradingAgentsStrategy_logs"
         directory.mkdir(parents=True, exist_ok=True)
 
         log_path = directory / f"full_states_log_{trade_date}.json"
         with open(log_path, "w", encoding="utf-8") as f:
-            json.dump(self.log_states_dict[str(trade_date)], f, indent=4)
+            json.dump(state_log, f, indent=4)
 
     def process_signal(self, full_signal):
         """Process a signal to extract the core decision."""

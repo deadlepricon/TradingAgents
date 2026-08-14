@@ -78,6 +78,29 @@ def get_initial_analyst_node(plan: AnalystExecutionPlan) -> str:
     return plan.specs[0].agent_node
 
 
+def build_analyst_waves(plan: AnalystExecutionPlan) -> List[List[AnalystNodeSpec]]:
+    """Chunk analysts into parallel waves, keeping market ahead of sentiment.
+
+    Sentiment opportunistically reads ``market_report``. When concurrency > 1
+    and both market + social are selected, market runs alone in wave 1 so the
+    report is available to later waves. Remaining analysts are chunked by
+    ``concurrency_limit``.
+    """
+    specs = list(plan.specs)
+    limit = plan.concurrency_limit
+    market = [s for s in specs if s.key == "market"]
+    rest = [s for s in specs if s.key != "market"]
+    has_social = any(s.key == "social" for s in rest)
+
+    if market and has_social and limit > 1:
+        waves: List[List[AnalystNodeSpec]] = [market]
+        for i in range(0, len(rest), limit):
+            waves.append(rest[i : i + limit])
+        return waves
+
+    return [specs[i : i + limit] for i in range(0, len(specs), limit)]
+
+
 class AnalystWallTimeTracker:
     def __init__(self, plan: AnalystExecutionPlan):
         self.plan = plan

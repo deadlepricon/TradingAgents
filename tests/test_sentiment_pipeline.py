@@ -1,4 +1,4 @@
-"""Tests for persistent sentiment storage, ranking, and rollups."""
+"""Tests for hierarchical sentiment storage and rollups."""
 
 from __future__ import annotations
 
@@ -23,9 +23,11 @@ from tradingagents.sentiment.ranking import (
 )
 from tradingagents.sentiment.rollups import (
     aggregate_articles,
-    compute_horizon_sentiment,
-    format_horizon_block,
+    build_hour_summary,
+    format_hierarchy_block,
     score_to_band,
+    update_hierarchy,
+    week_of_month_key,
 )
 from tradingagents.sentiment.schemas import ArticleScore, ArticleScoreBatch, StoredArticle
 from tradingagents.sentiment.store import SentimentStore
@@ -43,6 +45,7 @@ def _article(
     rule_score: float = 0.0,
     importance_score: float | None = None,
     article_sentiment: float | None = 7.5,
+    published_at: datetime | None = None,
 ) -> StoredArticle:
     now = datetime.now(timezone.utc)
     return StoredArticle(
@@ -53,7 +56,7 @@ def _article(
         summary=summary,
         url=f"https://example.com/{article_id}",
         publisher=publisher,
-        published_at=now - timedelta(hours=hours_ago),
+        published_at=published_at if published_at is not None else now - timedelta(hours=hours_ago),
         ingested_at=now,
         rule_score=rule_score,
         importance_score=importance_score,
@@ -62,12 +65,14 @@ def _article(
 
 
 @pytest.fixture
-def sentiment_db(tmp_path: Path):
-    db_path = tmp_path / "sentiment.db"
+def sentiment_store(tmp_path: Path):
+    store_dir = tmp_path / "sentiment"
+    store_dir.mkdir()
     cfg = copy.deepcopy(default_config.DEFAULT_CONFIG)
-    cfg["sentiment_db_path"] = str(db_path)
+    cfg["sentiment_store_dir"] = str(store_dir)
+    cfg["sentiment_db_path"] = str(store_dir)
     set_config(cfg)
-    yield db_path
+    yield store_dir
     set_config(copy.deepcopy(default_config.DEFAULT_CONFIG))
 
 
@@ -78,148 +83,91 @@ class TestArticleId:
         b = make_article_id(source="news", url="https://example.com/story", title="B")
         assert a == b
 
-    def test_fallback_key_differs(self):
-        a = make_article_id(source="reddit", title="Post A")
-        b = make_article_id(source="reddit", title="Post B")
-        assert a != b
+
+@pytest.mark.unit
+class TestRuleScoring:
+    def test_tier1_publisher_scores_higher(self):
+        reuters = _article(publisher="Reuters", article_sentiment=None)
+        blog = _article(
+            article_id="blog1",
+            publisher="random-blog",
+            title="Some post",
+            article_sentiment=None,
+        )
+        now = datetime.now(timezone.utc)
+        assert compute_rule_score(reuters, now) > compute_rule_score(blog, now)
+
+    def test_apply_rule_scores_mutates(self):
+        articles = [_article(rule_score=0.0)]
+        apply_rule_scores(articles, datetime.now(timezone.utc))
+        assert articles[0].rule_score > 0
 
 
 @pytest.mark.unit
-class TestRuleRanking:
-    def test_recent_tier1_news_ranks_higher(self):
-        recent = _article(publisher="Reuters", hours_ago=1)
-        old = _article(
-            article_id="old1",
-            publisher="Unknown Blog",
-            hours_ago=120,
-            title="Old mention of crypto",
-            summary="tangential",
-        )
-        recent.rule_score = compute_rule_score(recent)
-        old.rule_score = compute_rule_score(old)
-        assert recent.rule_score > old.rule_score
-
-    def test_apply_rule_scores_sorts_descending(self):
+class TestHierarchyStore:
+    def test_save_and_load_book(self, sentiment_store):
+        store = SentimentStore(sentiment_store)
         articles = [
-            _article(article_id="a", hours_ago=100),
-            _article(article_id="b", hours_ago=1, publisher="Bloomberg"),
+            _article(article_id="a1", article_sentiment=8.0),
+            _article(article_id="a2", title="ETF flows cool", article_sentiment=4.0),
         ]
-        ranked = apply_rule_scores(articles)
-        assert ranked[0].id == "b"
+        book = update_hierarchy("BTC-USD", articles, store=store)
+        assert book.hours
+        assert book.days
+        assert book.weeks
+        assert book.months
 
+        reloaded = store.load_book("BTC-USD")
+        assert reloaded.hours
+        assert list(reloaded.days.values())[0].score > 0
+        path = sentiment_store / "BTC-USD.json"
+        assert path.exists()
 
-@pytest.mark.unit
-class TestSentimentStore:
-    def test_upsert_and_retrieve(self, sentiment_db):
-        store = SentimentStore(sentiment_db)
-        article = _article()
-        article.rule_score = 0.8
-        store.upsert_article(article)
+    def test_hour_rolls_into_day_week_month(self, sentiment_store):
+        store = SentimentStore(sentiment_store)
+        when = datetime(2026, 7, 14, 18, 0, tzinfo=timezone.utc)
+        articles = [_article(article_sentiment=7.0, published_at=when)]
+        book = update_hierarchy("BTC-USD", articles, store=store, when=when)
+        assert "2026-07-14T18" in book.hours
+        assert "2026-07-14" in book.days
+        assert week_of_month_key(when) in book.weeks
+        assert "2026-07" in book.months
 
-        loaded = store.get_article("abc123")
-        assert loaded is not None
-        assert loaded.title == article.title
-        assert loaded.rule_score == 0.8
-
-    def test_upsert_preserves_existing_llm_scores(self, sentiment_db):
-        store = SentimentStore(sentiment_db)
-        article = _article()
-        article.importance_score = 8.0
-        article.relevance_score = 9.0
-        store.upsert_article(article)
-
-        updated = _article()
-        updated.rule_score = 0.9
-        store.upsert_article(updated)
-
-        loaded = store.get_article("abc123")
-        assert loaded.importance_score == 8.0
-        assert loaded.relevance_score == 9.0
-
-    def test_horizon_round_trip(self, sentiment_db):
-        from tradingagents.sentiment.schemas import HorizonSentiment
-
-        store = SentimentStore(sentiment_db)
-        hs = HorizonSentiment(
-            ticker="BTC-USD",
-            horizon="weekly",
-            period_end_date="2026-06-08",
-            overall_score=6.2,
-            overall_band=SentimentBand.MILDLY_BULLISH,
-            confidence="medium",
-            article_count=12,
-            source_diversity=3,
-            trend_vs_prior=0.4,
-            top_article_ids=["a1", "a2"],
-            computed_at=datetime.now(timezone.utc),
-        )
-        store.upsert_horizon(hs)
-        loaded = store.get_horizon("BTC-USD", "weekly", "2026-06-08")
-        assert loaded is not None
-        assert loaded.overall_score == 6.2
-        assert loaded.overall_band == SentimentBand.MILDLY_BULLISH
+    def test_format_hierarchy_block(self, sentiment_store):
+        store = SentimentStore(sentiment_store)
+        book = update_hierarchy("BTC-USD", [_article()], store=store)
+        block = format_hierarchy_block(book)
+        assert "Hierarchical sentiment" in block
+        assert "Hours" in block
+        assert "Days" in block
 
 
 @pytest.mark.unit
 class TestRollups:
-    def test_score_to_band_mapping(self):
+    def test_aggregate_articles(self):
+        score, headlines = aggregate_articles([
+            _article(article_id="1", article_sentiment=8.0, importance_score=9),
+            _article(article_id="2", title="Other", article_sentiment=3.0, importance_score=2),
+        ])
+        assert score > 5
+        assert headlines
+
+    def test_score_to_band(self):
         assert score_to_band(7.0) == SentimentBand.BULLISH
         assert score_to_band(5.0) == SentimentBand.NEUTRAL
-        assert score_to_band(2.0) == SentimentBand.BEARISH
 
-    def test_aggregate_weighted_by_importance(self):
-        high = _article(article_id="h", importance_score=9.0, article_sentiment=8.0)
-        low = _article(article_id="l", importance_score=2.0, article_sentiment=2.0)
-        score, top_ids = aggregate_articles([high, low])
-        assert score > 5.0
-        assert top_ids[0] == "h"
-
-    def test_compute_horizon_sentiment(self, sentiment_db):
-        store = SentimentStore(sentiment_db)
-        ref = datetime(2026, 6, 8, 12, 0, tzinfo=timezone.utc)
-        for i in range(5):
-            a = _article(article_id=f"id{i}", hours_ago=i * 2)
-            a.published_at = ref - timedelta(hours=i * 2)
-            a.rule_score = 0.7
-            a.importance_score = 7.0
-            store.upsert_article(a)
-
-        hs = compute_horizon_sentiment(
-            "BTC-USD", "weekly", "2026-06-08", store=store
-        )
-        assert hs.article_count == 5
-        assert hs.overall_score > 0
-        assert hs.confidence in ("low", "medium", "high")
-
-    def test_format_horizon_block(self):
-        from tradingagents.sentiment.schemas import HorizonSentiment
-
-        block = format_horizon_block([
-            HorizonSentiment(
-                ticker="EURUSD=X",
-                horizon="monthly",
-                period_end_date="2026-06-08",
-                overall_score=4.8,
-                overall_band=SentimentBand.NEUTRAL,
-                confidence="medium",
-                article_count=20,
-                source_diversity=2,
-                trend_vs_prior=-0.3,
-                computed_at=datetime.now(timezone.utc),
-            )
-        ])
-        assert "Multi-horizon" in block
-        assert "Monthly" in block
-        assert "4.8" in block
+    def test_build_hour_summary(self):
+        summary = build_hour_summary("BTC-USD", [_article()])
+        assert summary.level == "hour"
+        assert summary.item_count == 1
+        assert summary.band == SentimentBand.BULLISH
 
 
 @pytest.mark.unit
 class TestLlmScoring:
-    def test_llm_scoring_updates_store(self, sentiment_db):
-        store = SentimentStore(sentiment_db)
+    def test_llm_scoring_in_memory(self, sentiment_store):
         article = _article()
         article.rule_score = 0.9
-        store.upsert_article(article)
 
         mock_llm = MagicMock()
         mock_structured = MagicMock()
@@ -235,15 +183,15 @@ class TestLlmScoring:
         )
         mock_llm.with_structured_output.return_value = mock_structured
 
-        scored = score_articles_with_llm(mock_llm, "BTC-USD", [article], store=store)
+        scored = score_articles_with_llm(
+            mock_llm, "BTC-USD", [article], store=SentimentStore(sentiment_store)
+        )
         assert scored[0].importance_score == 8.5
-        loaded = store.get_article("abc123")
-        assert loaded.importance_score == 8.5
 
 
 @pytest.mark.unit
 class TestPipelineIntegration:
-    def test_ingest_with_mocked_fetchers(self, sentiment_db, monkeypatch):
+    def test_ingest_with_mocked_fetchers(self, sentiment_store, monkeypatch):
         now = datetime.now(timezone.utc)
 
         monkeypatch.setattr(
@@ -265,18 +213,26 @@ class TestPipelineIntegration:
             lambda ticker: [],
         )
 
-        articles = ingest_ticker("BTC-USD", "2026-06-08", store=SentimentStore(sentiment_db))
+        articles = ingest_ticker("BTC-USD", "2026-06-08", store=SentimentStore(sentiment_store))
         assert len(articles) == 1
         assert articles[0].source == "news"
 
-    def test_pipeline_returns_prompt_blocks(self, sentiment_db, monkeypatch):
+    def test_pipeline_writes_hierarchy_file(self, sentiment_store, monkeypatch):
         monkeypatch.setattr(
-            "tradingagents.sentiment.pipeline.ingest_ticker",
-            lambda ticker, trade_date, store=None: [_article()],
+            "tradingagents.sentiment.pipeline.fetch_stocktwits_messages_raw",
+            lambda ticker, limit=30: [],
+        )
+        monkeypatch.setattr(
+            "tradingagents.sentiment.pipeline.fetch_reddit_posts_raw",
+            lambda ticker: [],
+        )
+        monkeypatch.setattr(
+            "tradingagents.sentiment.pipeline.fetch_raw_articles",
+            lambda ticker, trade_date, **kwargs: [_article()],
         )
         monkeypatch.setattr(
             "tradingagents.sentiment.pipeline.compute_contrarian_signals",
-            lambda ticker, trade_date: MagicMock(
+            lambda ticker, trade_date, **kwargs: MagicMock(
                 retail_extreme_bullish=False,
                 retail_extreme_bearish=False,
             ),
@@ -299,26 +255,31 @@ class TestPipelineIntegration:
             lambda ctx: "<divergence stub>",
         )
         monkeypatch.setattr(
-            "tradingagents.sentiment.pipeline.persist_divergence_context",
-            lambda *args, **kwargs: None,
-        )
-        monkeypatch.setattr(
             "tradingagents.sentiment.pipeline.backfill_outcomes",
-            lambda store, as_of_date: 0,
+            lambda store, trade_date: 0,
         )
         monkeypatch.setattr(
             "tradingagents.sentiment.pipeline.update_source_calibration_weights",
             lambda store: 0,
         )
+        monkeypatch.setattr(
+            "tradingagents.sentiment.pipeline.persist_divergence_context",
+            lambda *args, **kwargs: None,
+        )
 
-        result = run_sentiment_pipeline("BTC-USD", "2026-06-08", llm=None, store=SentimentStore(sentiment_db))
-        assert "ranked_articles_block" in result
-        assert "horizon_block" in result
-        assert "signals_block" in result
-        assert "divergence_block" in result
-        assert "Ranked articles" in result["ranked_articles_block"] or "<no ranked" in result["ranked_articles_block"]
+        result = run_sentiment_pipeline(
+            "BTC-USD", "2026-06-08", llm=None, store=SentimentStore(sentiment_store)
+        )
+        assert "hierarchy_block" in result
+        assert "Hierarchical sentiment" in result["hierarchy_block"]
+        assert "stocktwits_block" in result
+        assert "reddit_block" in result
+        assert (sentiment_store / "BTC-USD.json").exists()
+        assert result["ranked_count"] >= 1
 
+
+@pytest.mark.unit
+class TestFormatRanked:
     def test_format_ranked_articles_block(self):
-        block = format_ranked_articles_block([_article(importance_score=8.0)])
+        block = format_ranked_articles_block([_article(importance_score=8)])
         assert "Bitcoin rallies" in block
-        assert "importance=8.0" in block

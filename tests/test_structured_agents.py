@@ -323,19 +323,20 @@ def _mock_sentiment_data_sources(monkeypatch):
     monkeypatch.setattr(
         "tradingagents.agents.analysts.sentiment_analyst.run_sentiment_pipeline",
         lambda ticker, trade_date, llm: {
+            "hierarchy_block": (
+                "## Hierarchical sentiment context (hour → day → week → month)\n"
+                "- **2026-06-08T12Z**: Neutral 5.0/10"
+            ),
             "ranked_articles_block": "## Ranked articles (1 items)\n### 1. [news] NVDA headline",
-            "horizon_block": "## Multi-horizon sentiment context\n- **Weekly**: **Neutral** 5.0/10",
+            "horizon_block": (
+                "## Hierarchical sentiment context (hour → day → week → month)\n"
+                "- **2026-06-08T12Z**: Neutral 5.0/10"
+            ),
             "signals_block": "## Contrarian / retail extreme signals\nFlags: none",
             "divergence_block": "## Sentiment–price divergence\nDivergence label: **mixed**",
+            "stocktwits_block": "<stocktwits stub>",
+            "reddit_block": "<reddit stub>",
         },
-    )
-    monkeypatch.setattr(
-        "tradingagents.agents.analysts.sentiment_analyst.fetch_stocktwits_messages",
-        lambda ticker, limit=30: "<stocktwits stub>",
-    )
-    monkeypatch.setattr(
-        "tradingagents.agents.analysts.sentiment_analyst.fetch_reddit_posts",
-        lambda ticker: "<reddit stub>",
     )
 
 
@@ -364,6 +365,13 @@ class TestSentimentAnalystAgent:
         captured = {}
         create_sentiment_analyst(_structured_sentiment_llm(captured))(_make_sentiment_state())
         assert any("NVDA" in str(m) for m in captured["prompt"])
+
+    def test_prompt_contains_hierarchy_block(self):
+        captured = {}
+        create_sentiment_analyst(_structured_sentiment_llm(captured))(_make_sentiment_state())
+        prompt_text = " ".join(str(m) for m in captured["prompt"])
+        assert "<start_of_hierarchy>" in prompt_text
+        assert "Hierarchical sentiment context" in prompt_text
 
     def test_falls_back_to_freetext_when_structured_unavailable(self):
         plain = "**Overall Sentiment:** **Bearish** (Score: 3.0/10)\n**Confidence:** Low\n\nLimited data."

@@ -21,12 +21,42 @@ DEFAULT_WATCHLIST = ["BTC-USD"]
 # Hard risk limit: no single position may exceed this fraction of portfolio value
 MAX_POSITION_PCT = 0.25  # 25%
 
+# Portfolio-level cap on gross short notional (Σ short liability / total value).
+# Prevents stacking many per-ticker shorts that each credit cash and inflate headroom.
+MAX_GROSS_SHORT_PCT = 1.0  # 100%
+
 # Trading window (America/Los_Angeles — handles PST / PDT automatically)
 MARKET_OPEN_HOUR = 6    # 6 AM
 MARKET_CLOSE_HOUR = 17  # 5 PM (exclusive)
 
-# How often to run an analysis cycle during the trading window (minutes)
+# How often to run a full baseline analysis cycle during the trading window (minutes)
 CYCLE_INTERVAL_MINUTES = 60
+
+# ── Fast intraday monitor (alert-only — it never trades) ──────────────────
+# The monitor ticks every MONITOR_INTERVAL_MINUTES, batch-fetches prices and
+# volume for the watchlist with NO LLM calls, and triggers a full analysis
+# cycle for individual tickers when something interesting happens.
+MONITOR_INTERVAL_MINUTES = 5
+
+# Triggers — any one of these fires a full analysis for that ticker
+MONITOR_PRICE_MOVE_PCT = 1.0          # % move since the ticker's last full analysis
+MONITOR_VOLUME_SPIKE_RATIO = 2.5      # latest bar volume vs trailing average
+MONITOR_STOP_LOSS_PCT = 5.0           # unrealized loss on an open position (%)
+MONITOR_TAKE_PROFIT_PCT = 8.0         # unrealized gain on an open position (%)
+
+# Per-ticker cooldown after a full analysis or trigger so a volatile ticker
+# doesn't re-trigger on every monitor tick.
+MONITOR_TRIGGER_COOLDOWN_MINUTES = 30
+
+# How many per-ticker agent graphs may run concurrently within one cycle
+TICKER_CONCURRENCY = 4
+
+# Default stop-loss / take-profit when agents omit explicit price levels.
+# Long: stop below entry, TP above.  Short: stop above entry, TP below.
+DEFAULT_LONG_STOP_LOSS_PCT = 5.0
+DEFAULT_LONG_TAKE_PROFIT_PCT = 15.0
+DEFAULT_SHORT_STOP_LOSS_PCT = 5.0
+DEFAULT_SHORT_TAKE_PROFIT_PCT = 15.0
 
 # Dynamic model tiers — chosen automatically before each cycle
 QUIET_THINK_LLM = "deepseek-v4-flash"   # fast/cheap — all-Hold signals, calm market
@@ -40,4 +70,10 @@ TRADINGAGENTS_CONFIG_OVERRIDES: dict = {
     "max_debate_rounds": 1,
     "max_risk_discuss_rounds": 1,
     "analyst_concurrency_limit": 4,  # run all four analysts in parallel
+    # Cap LLM↔tool round trips per analyst — the market analyst's indicator
+    # loop is the heaviest sequential chain in the whole pipeline.
+    "max_tool_rounds": 6,
+    # Hard timeout (seconds) on every LLM API call so a hanging request
+    # cannot stall an intraday cycle.
+    "llm_timeout": 180,
 }

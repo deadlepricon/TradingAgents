@@ -84,14 +84,21 @@ DEFAULT_CONFIG = _apply_env_overrides({
     "max_risk_discuss_rounds": 1,
     "max_recur_limit": 100,
     "analyst_concurrency_limit": 1,
+    # Cap on LLM↔tool round trips per analyst (None = unlimited). When the
+    # cap is reached the analyst must write its report from data gathered so far.
+    "max_tool_rounds": None,
+    # Per-call LLM API timeout in seconds (None = provider default).
+    "llm_timeout": None,
     # News / data fetching parameters
     # Increase for longer lookback strategies or to broaden macro coverage;
     # decrease to reduce token usage in agent prompts.
     # Sentiment storage / ranking / rollups
-    "sentiment_db_path": "logs/sentiment.db",
+    # Per-ticker JSON hierarchy under this directory (replaces sentiment.db).
+    "sentiment_store_dir": "logs/sentiment",
+    "sentiment_db_path": "logs/sentiment",  # deprecated alias → store dir
     "sentiment_llm_top_n": 15,
-    "sentiment_retention_days": 365,
-    "sentiment_horizons": ["daily", "weekly", "monthly", "quarterly"],
+    "sentiment_retention_days": 365,  # unused for articles; hierarchy has fixed caps
+    "sentiment_horizons": ["daily", "weekly", "monthly"],
     "sentiment_rule_weights": {
         "recency": 0.35,
         "source": 0.25,

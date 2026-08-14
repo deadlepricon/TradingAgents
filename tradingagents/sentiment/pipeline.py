@@ -1,4 +1,4 @@
-"""Orchestrate ingest → rank → rollup for one ticker."""
+"""Orchestrate fetch → score → hierarchical rollup for one ticker."""
 
 from __future__ import annotations
 
@@ -6,6 +6,11 @@ import logging
 from typing import Any, Optional
 
 from tradingagents.dataflows.config import get_config
+from tradingagents.dataflows.reddit import fetch_reddit_posts_raw, format_reddit_raw
+from tradingagents.dataflows.stocktwits import (
+    fetch_stocktwits_messages_raw,
+    format_stocktwits_raw,
+)
 from tradingagents.dataflows.symbol_utils import normalize_symbol
 from tradingagents.sentiment.calibration import backfill_outcomes, update_source_calibration_weights
 from tradingagents.sentiment.divergence import (
@@ -13,12 +18,16 @@ from tradingagents.sentiment.divergence import (
     format_divergence_block,
     persist_divergence_context,
 )
-from tradingagents.sentiment.ingest import ingest_ticker
+from tradingagents.sentiment.ingest import fetch_raw_articles
 from tradingagents.sentiment.ranking import (
     format_ranked_articles_block,
     score_articles_with_llm,
 )
-from tradingagents.sentiment.rollups import compute_all_horizons, format_horizon_block
+from tradingagents.sentiment.rollups import (
+    book_to_horizons,
+    format_hierarchy_block,
+    update_hierarchy,
+)
 from tradingagents.sentiment.signals import compute_contrarian_signals, format_signals_block
 from tradingagents.sentiment.store import SentimentStore
 
@@ -32,7 +41,7 @@ def run_sentiment_pipeline(
     *,
     store: Optional[SentimentStore] = None,
 ) -> dict:
-    """Ingest articles, LLM-score top N, compute rollups, return prompt blocks."""
+    """Fetch live sources, score in-memory, update hierarchy file, return prompt blocks."""
     config = get_config()
     store = store or SentimentStore()
     normalized = normalize_symbol(ticker)
@@ -42,30 +51,33 @@ def run_sentiment_pipeline(
         logger.debug("Backfilled forward returns for %d sentiment outcomes", backfilled)
     update_source_calibration_weights(store)
 
-    signals = compute_contrarian_signals(normalized, trade_date)
+    # One social fetch shared by signals, ingest, and analyst prompt blocks.
+    stocktwits_raw = fetch_stocktwits_messages_raw(normalized, limit=30)
+    reddit_raw = fetch_reddit_posts_raw(normalized)
 
-    ingest_ticker(normalized, trade_date, store=store)
-
-    top_n = config.get("sentiment_llm_top_n", 15)
-    articles = store.list_articles_for_ticker(
+    signals = compute_contrarian_signals(
         normalized,
-        since=_seven_days_back(trade_date),
-        until=trade_date,
-        limit=top_n * 2,
+        trade_date,
+        stocktwits_raw=stocktwits_raw,
+        reddit_raw=reddit_raw,
+    )
+
+    # Articles stay in memory only — hierarchy file stores summaries.
+    articles = fetch_raw_articles(
+        normalized,
+        trade_date,
+        stocktwits_raw=stocktwits_raw,
+        reddit_raw=reddit_raw,
     )
     articles.sort(key=lambda a: a.rule_score, reverse=True)
+    top_n = config.get("sentiment_llm_top_n", 15)
     candidates = articles[:top_n]
 
-    if llm is not None:
+    if llm is not None and candidates:
         score_articles_with_llm(llm, normalized, candidates, store=store)
 
-    ranked = store.get_top_ranked_articles(
-        normalized,
-        days=7,
-        limit=top_n,
-        reference_date=trade_date,
-    )
-    horizons = compute_all_horizons(normalized, trade_date, store=store)
+    book = update_hierarchy(normalized, articles, store=store)
+    horizons = book_to_horizons(normalized, book, trade_date)
 
     weekly_score = 5.0
     daily_score = None
@@ -83,25 +95,35 @@ def run_sentiment_pipeline(
         store=store,
     )
 
-    retention = config.get("sentiment_retention_days", 365)
-    if retention:
-        pruned = store.prune_old_articles(retention)
-        if pruned:
-            logger.debug("Pruned %d old sentiment articles", pruned)
+    ranked = sorted(
+        articles,
+        key=lambda a: (a.importance_score or 0) * 0.6 + a.rule_score * 10 * 0.4,
+        reverse=True,
+    )[:top_n]
+
+    hierarchy_block = format_hierarchy_block(book)
+    stocktwits_block = format_stocktwits_raw(stocktwits_raw, normalized)
+    reddit_block = format_reddit_raw(reddit_raw, normalized)
+    logger.info(
+        "Sentiment hierarchy for %s: %d hours, %d days, %d weeks, %d months",
+        normalized,
+        len(book.hours),
+        len(book.days),
+        len(book.weeks),
+        len(book.months),
+    )
 
     return {
+        "hierarchy_block": hierarchy_block,
+        "horizon_block": hierarchy_block,  # alias for older callers
         "ranked_articles_block": format_ranked_articles_block(ranked),
-        "horizon_block": format_horizon_block(horizons),
         "signals_block": format_signals_block(signals),
         "divergence_block": format_divergence_block(divergence),
+        "stocktwits_block": stocktwits_block,
+        "reddit_block": reddit_block,
         "signals": signals,
         "divergence": divergence,
         "ranked_count": len(ranked),
         "horizons": horizons,
+        "book": book,
     }
-
-
-def _seven_days_back(trade_date: str) -> str:
-    from datetime import datetime, timedelta
-
-    return (datetime.strptime(trade_date, "%Y-%m-%d") - timedelta(days=7)).strftime("%Y-%m-%d")

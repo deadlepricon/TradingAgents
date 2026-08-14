@@ -12,7 +12,12 @@ from tradingagents.dataflows.reddit import fetch_reddit_posts_raw
 from tradingagents.dataflows.stocktwits import fetch_stocktwits_messages_raw
 from tradingagents.dataflows.symbol_utils import normalize_symbol
 from tradingagents.dataflows.yfinance_news import fetch_news_articles_raw
-from tradingagents.sentiment.ranking import apply_rule_scores, compute_rule_score, make_article_id
+from tradingagents.sentiment.ranking import (
+    apply_rule_scores,
+    compute_rule_score,
+    infer_text_sentiment,
+    make_article_id,
+)
 from tradingagents.sentiment.schemas import StoredArticle
 from tradingagents.sentiment.store import SentimentStore
 
@@ -51,6 +56,21 @@ def _raw_to_article(
         ingested_at=ingested_at,
         engagement=raw.get("engagement") or {},
     )
+    # Prefer vendor polarity; otherwise infer from text so hierarchy scores move.
+    if raw.get("article_sentiment") is not None:
+        article.article_sentiment = raw["article_sentiment"]
+    else:
+        tag = (article.engagement.get("sentiment_tag")
+               or article.engagement.get("av_sentiment_label")
+               or "").lower()
+        if tag == "bullish":
+            article.article_sentiment = 7.0
+        elif tag == "bearish":
+            article.article_sentiment = 3.0
+        else:
+            article.article_sentiment = infer_text_sentiment(
+                f"{article.title}\n{article.summary}"
+            )
     article.rule_score = compute_rule_score(article, ingested_at)
     return article
 
@@ -112,8 +132,15 @@ def _parse_alpha_vantage_news(raw: Any) -> list[dict]:
 def fetch_raw_articles(
     ticker: str,
     trade_date: str,
+    *,
+    stocktwits_raw: Optional[list[dict]] = None,
+    reddit_raw: Optional[list[dict]] = None,
 ) -> list[StoredArticle]:
-    """Fetch news + social posts and convert to StoredArticle instances."""
+    """Fetch news + social posts and convert to StoredArticle instances.
+
+    Pass ``stocktwits_raw`` / ``reddit_raw`` to reuse a single upstream fetch
+    (pipeline also needs those rows for signals + prompt blocks).
+    """
     normalized = normalize_symbol(ticker)
     start_date = _seven_days_back(trade_date)
     ingested_at = datetime.now(timezone.utc)
@@ -122,15 +149,23 @@ def fetch_raw_articles(
 
     for raw in _fetch_news_raw(normalized, start_date, trade_date):
         a = _raw_to_article(raw, ticker=normalized, source="news", ingested_at=ingested_at)
-        if raw.get("article_sentiment") is not None:
-            a.article_sentiment = raw["article_sentiment"]
         articles.append(a)
 
-    for raw in fetch_stocktwits_messages_raw(ticker, limit=30):
-        articles.append(_raw_to_article(raw, ticker=normalized, source="stocktwits", ingested_at=ingested_at))
+    st_rows = (
+        stocktwits_raw
+        if stocktwits_raw is not None
+        else fetch_stocktwits_messages_raw(ticker, limit=30)
+    )
+    for raw in st_rows:
+        articles.append(
+            _raw_to_article(raw, ticker=normalized, source="stocktwits", ingested_at=ingested_at)
+        )
 
-    for raw in fetch_reddit_posts_raw(ticker):
-        articles.append(_raw_to_article(raw, ticker=normalized, source="reddit", ingested_at=ingested_at))
+    rd_rows = reddit_raw if reddit_raw is not None else fetch_reddit_posts_raw(ticker)
+    for raw in rd_rows:
+        articles.append(
+            _raw_to_article(raw, ticker=normalized, source="reddit", ingested_at=ingested_at)
+        )
 
     return apply_rule_scores(articles, ingested_at)
 
@@ -141,10 +176,11 @@ def ingest_ticker(
     *,
     store: Optional[SentimentStore] = None,
 ) -> list[StoredArticle]:
-    """Fetch, score, and persist articles for a ticker."""
-    store = store or SentimentStore()
+    """Fetch and rule-score articles for a ticker (in-memory only).
+
+    ``store`` is accepted for call-site compatibility but articles are not
+    written to disk — the hierarchy pipeline persists summaries instead.
+    """
     articles = fetch_raw_articles(ticker, trade_date)
-    for article in articles:
-        store.upsert_article(article)
-    logger.info("Ingested %d articles for %s", len(articles), ticker)
+    logger.info("Fetched %d articles for %s (ephemeral — not persisted)", len(articles), ticker)
     return articles

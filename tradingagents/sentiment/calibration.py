@@ -108,7 +108,12 @@ def backfill_outcomes(store: SentimentStore, as_of_date: str) -> int:
 
 
 def update_source_calibration_weights(store: SentimentStore | None = None) -> int:
-    """Adjust publisher reliability weights from matured outcomes."""
+    """Source-level calibration from matured outcomes (no article corpus).
+
+    Uses the outcome's weekly score direction vs forward return to nudge a
+    generic ``hierarchy`` reliability weight. Publisher-level article
+    calibration is retired with the SQLite article store.
+    """
     store = store or SentimentStore()
     config = get_config()
     min_samples = config.get("sentiment_calibration_min_samples", 10)
@@ -118,57 +123,52 @@ def update_source_calibration_weights(store: SentimentStore | None = None) -> in
     updated = 0
 
     for outcome in store.list_matured_outcomes():
-        if outcome.forward_return_5d is None or outcome.price_at_signal is None:
+        if outcome.forward_return_5d is None or outcome.weekly_score is None:
             continue
-        articles = store.list_articles_for_ticker(
-            outcome.ticker,
-            since=outcome.trade_date,
-            until=outcome.trade_date,
+        signed = (
+            1.0 if outcome.weekly_score > 6
+            else -1.0 if outcome.weekly_score < 4
+            else 0.0
         )
-        for article in articles:
-            if article.article_sentiment is None:
-                continue
-            signed = 1.0 if article.article_sentiment > 6 else -1.0 if article.article_sentiment < 4 else 0.0
-            if signed == 0.0:
-                continue
-            aligned = signed * outcome.forward_return_5d > 0
-            current = store.get_reliability_weight(article.source, article.publisher or "unknown")
-            existing_rows = {
-                (r.source, r.publisher, r.asset_type): r
-                for r in store.list_source_calibrations()
-            }
-            key = (article.source, article.publisher or "unknown", "stock")
-            prev = existing_rows.get(key)
-            sample_count = (prev.sample_count if prev else 0) + 1
-            avg_signed = outcome.forward_return_5d * signed
-            if prev and prev.avg_signed_return is not None:
-                avg_signed = (prev.avg_signed_return * prev.sample_count + avg_signed) / sample_count
+        if signed == 0.0:
+            continue
+        aligned = signed * outcome.forward_return_5d > 0
+        current = store.get_reliability_weight("hierarchy", outcome.ticker or "unknown")
+        existing_rows = {
+            (r.source, r.publisher, r.asset_type): r
+            for r in store.list_source_calibrations()
+        }
+        key = ("hierarchy", outcome.ticker, "crypto")
+        prev = existing_rows.get(key)
+        sample_count = (prev.sample_count if prev else 0) + 1
+        avg_signed = outcome.forward_return_5d * signed
+        if prev and prev.avg_signed_return is not None:
+            avg_signed = (prev.avg_signed_return * prev.sample_count + avg_signed) / sample_count
 
-            delta = 0.05 if aligned else -0.05
-            new_weight = max(low, min(high, current + delta))
-            row = SourceCalibrationRow(
-                source=article.source,
-                publisher=article.publisher or "unknown",
-                asset_type="stock",
-                reliability_weight=new_weight,
-                sample_count=sample_count,
-                avg_signed_return=avg_signed,
-                updated_at=datetime.now(timezone.utc),
+        delta = 0.05 if aligned else -0.05
+        new_weight = max(low, min(high, current + delta))
+        row = SourceCalibrationRow(
+            source="hierarchy",
+            publisher=outcome.ticker,
+            asset_type="crypto",
+            reliability_weight=new_weight,
+            sample_count=sample_count,
+            avg_signed_return=avg_signed,
+            updated_at=datetime.now(timezone.utc),
+        )
+        if shadow:
+            logger.info(
+                "Calibration shadow: hierarchy/%s weight %.3f -> %.3f (samples=%d)",
+                outcome.ticker,
+                current,
+                new_weight,
+                sample_count,
             )
-            if shadow:
-                logger.info(
-                    "Calibration shadow: %s/%s weight %.3f -> %.3f (samples=%d)",
-                    article.source,
-                    article.publisher,
-                    current,
-                    new_weight,
-                    sample_count,
-                )
-                if sample_count >= min_samples:
-                    store.upsert_source_calibration(row)
-            elif sample_count >= min_samples:
+            if sample_count >= min_samples:
                 store.upsert_source_calibration(row)
-            updated += 1
+        elif sample_count >= min_samples:
+            store.upsert_source_calibration(row)
+        updated += 1
     return updated
 
 

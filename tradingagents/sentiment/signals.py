@@ -2,21 +2,37 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 from tradingagents.dataflows.config import get_config
 from tradingagents.dataflows.reddit import fetch_reddit_posts_raw
 from tradingagents.dataflows.stocktwits import fetch_stocktwits_messages_raw
 from tradingagents.sentiment.schemas import ContrarianSignals
 
 
-def compute_contrarian_signals(ticker: str, trade_date: str) -> ContrarianSignals:
-    """Detect retail sentiment extremes and Reddit attention spikes."""
+def compute_contrarian_signals(
+    ticker: str,
+    trade_date: str,
+    *,
+    stocktwits_raw: Optional[list[dict]] = None,
+    reddit_raw: Optional[list[dict]] = None,
+) -> ContrarianSignals:
+    """Detect retail sentiment extremes and Reddit attention spikes.
+
+    Pass pre-fetched social rows to avoid a second HTTP round-trip when the
+    sentiment pipeline already loaded StockTwits / Reddit for ingest.
+    """
     config = get_config()
     bull_threshold = config.get("sentiment_extreme_bull_pct", 85)
     bear_threshold = config.get("sentiment_extreme_bear_pct", 85)
     reddit_threshold = config.get("sentiment_reddit_score_threshold", 200)
     min_sample = config.get("sentiment_stocktwits_min_sample", 10)
 
-    messages = fetch_stocktwits_messages_raw(ticker)
+    messages = (
+        stocktwits_raw
+        if stocktwits_raw is not None
+        else fetch_stocktwits_messages_raw(ticker)
+    )
     bullish = bearish = 0
     for msg in messages:
         tag = ((msg.get("engagement") or {}).get("sentiment_tag") or "").lower()
@@ -45,7 +61,9 @@ def compute_contrarian_signals(ticker: str, trade_date: str) -> ContrarianSignal
         and bear_pct >= bear_threshold
     )
 
-    reddit_posts = fetch_reddit_posts_raw(ticker)
+    reddit_posts = (
+        reddit_raw if reddit_raw is not None else fetch_reddit_posts_raw(ticker)
+    )
     reddit_scores = [
         (p.get("engagement") or {}).get("score")
         for p in reddit_posts

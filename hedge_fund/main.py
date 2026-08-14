@@ -161,6 +161,7 @@ def main() -> None:
 
     if args.add_position:
         from hedge_fund.portfolio import Portfolio
+        from hedge_fund.trade_rules import build_position_plan
 
         ticker = args.add_position.upper()
         port = Portfolio()
@@ -176,7 +177,15 @@ def main() -> None:
 
         alloc_dollars = port.total_value() * (args.pct / 100.0)
         shares = alloc_dollars / cost
-        ok = port.buy(ticker, shares, cost)
+        plan = build_position_plan(
+            ticker=ticker,
+            side="long",
+            entry_price=cost,
+            entry_reason=(
+                f"Manual injection at ${cost:,.2f} ({args.pct:.0f}% of portfolio)"
+            ),
+        )
+        ok = port.buy(ticker, shares, cost, plan=plan)
         if ok:
             snap = port.snapshot(prices={ticker: cost})
             pos = snap["positions"][ticker]
