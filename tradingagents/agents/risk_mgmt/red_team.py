@@ -98,6 +98,7 @@ should change.{get_brevity_instruction()}{get_language_instruction()}"""
             prompt,
             render_red_team_critique,
             "Red Team",
+            schema=RedTeamCritique,
         )
 
         return {"red_team_critique": critique_md}

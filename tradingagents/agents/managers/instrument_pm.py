@@ -149,6 +149,7 @@ Write the final decision.{get_brevity_instruction()}{get_language_instruction()}
             prompt,
             render_instrument_decision,
             f"Instrument PM ({phase})",
+            schema=InstrumentDecision,
         )
 
         if phase == "draft":
