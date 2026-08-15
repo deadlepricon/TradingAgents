@@ -37,6 +37,16 @@ ANALYST_NODE_SPECS: Dict[str, AnalystNodeSpec] = {
         tool_node="tools_social",
         report_key="sentiment_report",
     ),
+    "catalyst": AnalystNodeSpec(
+        key="catalyst",
+        agent_node="Catalyst Analyst",
+        clear_node="Msg Clear Catalyst",
+        tool_node="tools_catalyst",
+        report_key="catalyst_report",
+    ),
+    # Deprecated: the News and Fundamentals analysts merged into "catalyst".
+    # The specs remain so a saved config or an explicit selected_analysts list
+    # naming them still builds a graph instead of raising.
     "news": AnalystNodeSpec(
         key="news",
         agent_node="News Analyst",
@@ -52,6 +62,9 @@ ANALYST_NODE_SPECS: Dict[str, AnalystNodeSpec] = {
         report_key="fundamentals_report",
     ),
 }
+
+# The default roster after the merge: three specialists, no overlap.
+DEFAULT_ANALYSTS: tuple[str, ...] = ("market", "social", "catalyst")
 
 
 def build_analyst_execution_plan(
@@ -85,6 +98,10 @@ def build_analyst_waves(plan: AnalystExecutionPlan) -> List[List[AnalystNodeSpec
     and both market + social are selected, market runs alone in wave 1 so the
     report is available to later waves. Remaining analysts are chunked by
     ``concurrency_limit``.
+
+    With the merged roster this costs nothing: market runs alone, then
+    sentiment and catalyst run together, so the critical path is two waves
+    either way.
     """
     specs = list(plan.specs)
     limit = plan.concurrency_limit

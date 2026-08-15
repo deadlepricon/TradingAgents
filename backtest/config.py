@@ -41,8 +41,11 @@ class BacktestConfig:
     position_pct: float = 0.10
     starting_capital: float = STARTING_CAPITAL
     model: str = QUIET_THINK_LLM
+    # "catalyst" supersedes the separate "news" + "fundamentals" analysts.
+    # Sentiment is left out of the backtest default because its pipeline reads
+    # live social feeds, which cannot be replayed for a historical date.
     analysts: List[str] = field(
-        default_factory=lambda: ["market", "news", "fundamentals"]
+        default_factory=lambda: ["market", "catalyst"]
     )
     hold_threshold: float = 0.02
     end_buffer_days: int = 7

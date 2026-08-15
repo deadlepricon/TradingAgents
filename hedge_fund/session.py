@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.graph.trading_graph import TradingAgentsGraph
 
+from tradingagents.agents.utils.risk_report import build_risk_report
 from tradingagents.agents.utils.context import (
     FundPolicy,
     MarketSnapshot,
@@ -132,8 +133,12 @@ class SignalResult:
     # ── Rich graph state ──────────────────────────────────────────────
     market_report: str = ""          # technical / market analyst
     sentiment_report: str = ""       # social sentiment analyst
-    news_report: str = ""            # news analyst
-    fundamentals_report: str = ""    # fundamentals analyst
+    catalyst_report: str = ""        # catalyst analyst (news + fundamentals)
+    draft_decision: str = ""         # instrument PM, pre-critique
+    red_team_critique: str = ""      # red team's attack on the draft
+    # Superseded by catalyst_report; populated only when an older graph ran.
+    news_report: str = ""
+    fundamentals_report: str = ""
     investment_plan: str = ""        # research manager's synthesis
     trader_plan: str = ""            # trader's buy/sell/hold proposal
 
@@ -581,6 +586,7 @@ class HedgeFundSession:
                 "rating": s.rating,
                 "thesis": s.thesis,
                 "market_report": s.market_report,
+                "catalyst_report": s.catalyst_report,
                 "fundamentals_report": s.fundamentals_report,
                 "sentiment_report": s.sentiment_report,
                 "news_report": s.news_report,
@@ -661,6 +667,7 @@ class HedgeFundSession:
                 "rating": s.rating,
                 "thesis": s.thesis,
                 "market_report": s.market_report,
+                "catalyst_report": s.catalyst_report,
                 "fundamentals_report": s.fundamentals_report,
                 "sentiment_report": s.sentiment_report,
                 "news_report": s.news_report,
@@ -727,6 +734,9 @@ class HedgeFundSession:
                 asset_type=asset_type,
                 market_report=final_state.get("market_report", ""),
                 sentiment_report=final_state.get("sentiment_report", ""),
+                catalyst_report=final_state.get("catalyst_report", ""),
+                draft_decision=final_state.get("draft_decision", ""),
+                red_team_critique=final_state.get("red_team_critique", ""),
                 news_report=final_state.get("news_report", ""),
                 fundamentals_report=final_state.get("fundamentals_report", ""),
                 investment_plan=final_state.get("investment_plan", ""),
@@ -813,15 +823,17 @@ class HedgeFundSession:
             past_context = ta.memory_log.get_past_context(ticker)
 
         instrument_context = ta.resolve_instrument_context(ticker, asset_type)
+        _brief, _risk = self._brief_for(
+            ticker, trade_date, past_context, instrument_context, brief_ctx
+        )
         init_state = ta.propagator.create_initial_state(
             ticker,
             trade_date,
             asset_type=asset_type,
             past_context=past_context,
             instrument_context=instrument_context,
-            ticker_brief=self._brief_for(
-                ticker, trade_date, past_context, instrument_context, brief_ctx
-            ),
+            ticker_brief=_brief,
+            risk_report=_risk,
         )
         args = ta.propagator.get_graph_args(
             callbacks=[stats_handler] if stats_handler else None
@@ -849,8 +861,8 @@ class HedgeFundSession:
         past_context: str,
         instrument_context: str,
         brief_ctx: Optional[dict],
-    ) -> str:
-        """Build the desk-context block, tolerating a missing cycle bundle.
+    ) -> Tuple[str, str]:
+        """Build ``(ticker_brief, risk_report)``, tolerating a missing bundle.
 
         Runs without ``brief_ctx`` (direct programmatic calls, tests) by
         falling back to a live portfolio snapshot, so the graph still sees
@@ -864,9 +876,9 @@ class HedgeFundSession:
                 snapshot = self.portfolio.snapshot(prices=prices)
             except Exception as exc:  # noqa: BLE001 — context is best-effort
                 logger.debug("Could not snapshot portfolio for brief: %s", exc)
-                return ""
+                return "", ""
         try:
-            return self._build_ticker_brief(
+            brief = self._build_ticker_brief(
                 ticker=ticker,
                 trade_date=trade_date,
                 past_context=past_context,
@@ -876,9 +888,15 @@ class HedgeFundSession:
                 trigger_context=ctx.get("trigger_context"),
                 forced_exits=ctx.get("forced_exits"),
             )
+            risk = build_risk_report(
+                snapshot,
+                max_position_pct=MAX_POSITION_PCT * 100,
+                max_gross_short_pct=MAX_GROSS_SHORT_PCT,
+            )
+            return brief, risk
         except Exception as exc:  # noqa: BLE001 — never fail a cycle over context
             logger.warning("Could not build ticker brief for %s: %s", ticker, exc)
-            return ""
+            return "", ""
 
     def _build_ticker_brief(
         self,
@@ -1120,15 +1138,17 @@ class HedgeFundSession:
             ta._resolve_pending_entries(ticker)
             past_context = ta.memory_log.get_past_context(ticker)
         instrument_context = ta.resolve_instrument_context(ticker, asset_type)
+        _brief, _risk = self._brief_for(
+            ticker, trade_date, past_context, instrument_context, brief_ctx
+        )
         init_state = ta.propagator.create_initial_state(
             ticker,
             trade_date,
             asset_type=asset_type,
             past_context=past_context,
             instrument_context=instrument_context,
-            ticker_brief=self._brief_for(
-                ticker, trade_date, past_context, instrument_context, brief_ctx
-            ),
+            ticker_brief=_brief,
+            risk_report=_risk,
         )
         args = ta.propagator.get_graph_args(callbacks=[stats_handler])
 
@@ -1167,8 +1187,9 @@ class HedgeFundSession:
 
             # Report sections → analysis panel
             for key in (
-                "market_report", "sentiment_report", "news_report",
-                "fundamentals_report", "investment_plan",
+                "market_report", "sentiment_report", "catalyst_report",
+                "draft_decision", "red_team_critique",
+                "news_report", "fundamentals_report", "investment_plan",
                 "trader_investment_plan", "final_trade_decision",
             ):
                 if chunk.get(key):
@@ -1727,11 +1748,12 @@ class HedgeFundSession:
 
             for section_title, content in (
                 ("Market / Technical Analyst", sig.market_report),
+                ("Catalyst Analyst", sig.catalyst_report),
                 ("Fundamentals Analyst", sig.fundamentals_report),
                 ("Sentiment Analyst", sig.sentiment_report),
                 ("News Analyst", sig.news_report),
-                ("Research Manager — Investment Plan", sig.investment_plan),
-                ("Trader — Proposal", sig.trader_plan),
+                ("Instrument PM — Draft Decision", sig.draft_decision),
+                ("Red Team — Critique", sig.red_team_critique),
             ):
                 if content and content.strip():
                     lines += [f"### {section_title}", "", content.strip(), ""]

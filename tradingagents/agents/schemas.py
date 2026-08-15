@@ -229,6 +229,176 @@ def render_pm_decision(decision: PortfolioDecision) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Instrument Portfolio Manager
+# ---------------------------------------------------------------------------
+
+
+class InstrumentDecision(BaseModel):
+    """The desk's complete view on one instrument, in a single call.
+
+    Replaces the Research Manager -> Trader -> Portfolio Manager chain, which
+    converted the same evidence into a rating three times in a row, each pass
+    reading a lossier summary of the last. The Trader in particular received
+    only the research plan, yet owned the stop level that became a live
+    automatic exit.
+
+    One agent now owns the directional call, the levels, and the risk framing,
+    because they are one decision: a rating without a stop is not actionable,
+    and a stop chosen by someone who cannot see the thesis is arbitrary.
+    """
+
+    rating: PortfolioRating = Field(
+        description=(
+            "Position rating. Exactly one of Buy / Overweight / Hold / "
+            "Underweight / Sell. Commit to a side when the evidence supports "
+            "one; reserve Hold for genuinely balanced evidence."
+        ),
+    )
+    thesis: str = Field(
+        description=(
+            "The case for this rating, anchored in specific evidence from the "
+            "analyst reports. Name the two or three facts doing the real work. "
+            "If you are managing an existing position, say whether the original "
+            "thesis still holds."
+        ),
+    )
+    entry_price: Optional[float] = Field(
+        default=None,
+        description=(
+            "Entry or add level, derived from the verified price structure. "
+            "Null if the evidence does not support a specific level."
+        ),
+    )
+    stop_loss: Optional[float] = Field(
+        default=None,
+        description=(
+            "Stop level. Size it against ATR, not a round percentage: inside "
+            "one ATR it will be taken out by noise before the thesis resolves. "
+            "Null rather than fabricated when no volatility figure is available."
+        ),
+    )
+    take_profit: Optional[float] = Field(
+        default=None,
+        description="Target level, ideally the next swing high/low in the direction of the trade.",
+    )
+    position_sizing: Optional[str] = Field(
+        default=None,
+        description="Sizing guidance consistent with the rating and the fund's size cap, e.g. '8% of portfolio'.",
+    )
+    time_horizon: Optional[str] = Field(
+        default=None,
+        description="Expected holding period. Keep it inside the desk's stated horizon.",
+    )
+    key_risks: str = Field(
+        default="",
+        description="The two or three things most likely to break this thesis.",
+    )
+
+
+def render_instrument_decision(decision: InstrumentDecision) -> str:
+    """Render to the ``**Rating**: X`` markdown the rest of the system parses.
+
+    The header shape is load-bearing: ``parse_rating`` reads it, the memory log
+    tags entries with it, and hedge_fund.trade_rules regexes the stop and
+    target out of this text into a live PositionPlan.
+    """
+    parts = [
+        f"**Rating**: {decision.rating.value}",
+        "",
+        f"**Investment Thesis**: {decision.thesis}",
+    ]
+    if decision.entry_price is not None:
+        parts.extend(["", f"**Entry Price**: {decision.entry_price}"])
+    if decision.stop_loss is not None:
+        parts.extend(["", f"**Stop Loss**: {decision.stop_loss}"])
+    if decision.take_profit is not None:
+        parts.extend(["", f"**Take Profit**: {decision.take_profit}"])
+    if decision.position_sizing:
+        parts.extend(["", f"**Position Sizing**: {decision.position_sizing}"])
+    if decision.time_horizon:
+        parts.extend(["", f"**Time Horizon**: {decision.time_horizon}"])
+    if decision.key_risks:
+        parts.extend(["", f"**Key Risks**: {decision.key_risks}"])
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Red Team
+# ---------------------------------------------------------------------------
+
+
+class RedTeamVerdict(str, Enum):
+    """How badly the draft thesis survived contact with its counter-case."""
+
+    HOLDS = "thesis_holds"
+    WEAKENED = "thesis_weakened"
+    BROKEN = "thesis_broken"
+
+
+class RedTeamCritique(BaseModel):
+    """One adversarial pass over a written thesis.
+
+    Replaces the Bull, Bear, Aggressive, Conservative, and Neutral agents.
+    Those five argued into a vacuum — with one debate round the first speaker
+    on each side had no counterparty at all — and none of them could see the
+    portfolio, so they debated risk in the abstract while code made every
+    actual risk decision. Attacking a concrete written thesis, with real
+    exposure figures in context, is a sharper use of the call.
+    """
+
+    strongest_objection: str = Field(
+        description=(
+            "The single best argument against the draft thesis. Attack the "
+            "reasoning and the evidence, not the direction. If the strongest "
+            "objection is weak, say so plainly rather than manufacturing one."
+        ),
+    )
+    overlooked_risks: str = Field(
+        description=(
+            "Concrete risks the draft did not account for, including position "
+            "and portfolio risk visible in the desk context (concentration, "
+            "correlated exposure, cash, a stop that just tripped)."
+        ),
+    )
+    evidence_problems: str = Field(
+        default="",
+        description=(
+            "Claims in the draft that the analyst reports do not actually "
+            "support, numbers quoted that contradict the verified price "
+            "structure, or conclusions that outrun the data. Empty if none."
+        ),
+    )
+    verdict: RedTeamVerdict = Field(
+        description=(
+            "thesis_holds: survives, proceed as drafted. "
+            "thesis_weakened: directionally right but sizing, levels, or "
+            "confidence need adjusting. "
+            "thesis_broken: the core reasoning fails and the rating should change."
+        ),
+    )
+    suggested_adjustments: str = Field(
+        default="",
+        description="Specific changes to rating, sizing, or levels. Empty when the thesis holds as drafted.",
+    )
+
+
+def render_red_team_critique(critique: RedTeamCritique) -> str:
+    """Render the critique for the revision prompt and the audit log."""
+    parts = [
+        f"**Verdict**: {critique.verdict.value}",
+        "",
+        f"**Strongest Objection**: {critique.strongest_objection}",
+        "",
+        f"**Overlooked Risks**: {critique.overlooked_risks}",
+    ]
+    if critique.evidence_problems:
+        parts.extend(["", f"**Evidence Problems**: {critique.evidence_problems}"])
+    if critique.suggested_adjustments:
+        parts.extend(["", f"**Suggested Adjustments**: {critique.suggested_adjustments}"])
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
 # Sentiment Analyst
 # ---------------------------------------------------------------------------
 

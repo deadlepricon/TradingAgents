@@ -39,6 +39,7 @@ from tradingagents.agents.utils.agent_utils import (
     get_global_news
 )
 
+from .analyst_execution import DEFAULT_ANALYSTS
 from .checkpointer import checkpoint_step, clear_checkpoint, get_checkpointer, thread_id
 from .conditional_logic import ConditionalLogic
 from .setup import GraphSetup
@@ -53,7 +54,7 @@ class TradingAgentsGraph:
 
     def __init__(
         self,
-        selected_analysts=["market", "social", "news", "fundamentals"],
+        selected_analysts=DEFAULT_ANALYSTS,
         debug=False,
         config: Dict[str, Any] = None,
         callbacks: Optional[List] = None,
@@ -188,8 +189,24 @@ class TradingAgentsGraph:
             ),
             "social": ToolNode(
                 [
-                    # News tools for social media analysis
+                    # The sentiment analyst pre-fetches its data and never
+                    # emits a tool call; the node exists so the subgraph's
+                    # conditional edge has a valid target.
                     get_news,
+                ]
+            ),
+            # Catalyst analyst: events + macro + insider + financial statements.
+            # It binds only the subset appropriate to the asset type, so this
+            # node is the superset of both branches.
+            "catalyst": ToolNode(
+                [
+                    get_news,
+                    get_global_news,
+                    get_insider_transactions,
+                    get_fundamentals,
+                    get_balance_sheet,
+                    get_cashflow,
+                    get_income_statement,
                 ]
             ),
             "news": ToolNode(
@@ -407,34 +424,39 @@ class TradingAgentsGraph:
         overwrite another ticker's slot before the dump.
         """
         ticker = ticker or self.ticker
+        # Read defensively: the merged graph does not populate the debate
+        # states at all, and a state replayed from an older checkpoint may be
+        # missing the new keys. A logging path must never sink a completed run.
+        debate = final_state.get("investment_debate_state") or {}
+        risk = final_state.get("risk_debate_state") or {}
         state_log = {
-            "company_of_interest": final_state["company_of_interest"],
-            "trade_date": final_state["trade_date"],
-            "market_report": final_state["market_report"],
-            "sentiment_report": final_state["sentiment_report"],
-            "news_report": final_state["news_report"],
-            "fundamentals_report": final_state["fundamentals_report"],
+            "company_of_interest": final_state.get("company_of_interest", ticker),
+            "trade_date": final_state.get("trade_date", str(trade_date)),
+            "market_report": final_state.get("market_report", ""),
+            "sentiment_report": final_state.get("sentiment_report", ""),
+            "catalyst_report": final_state.get("catalyst_report", ""),
+            "news_report": final_state.get("news_report", ""),
+            "fundamentals_report": final_state.get("fundamentals_report", ""),
+            "draft_decision": final_state.get("draft_decision", ""),
+            "red_team_critique": final_state.get("red_team_critique", ""),
+            "risk_report": final_state.get("risk_report", ""),
             "investment_debate_state": {
-                "bull_history": final_state["investment_debate_state"]["bull_history"],
-                "bear_history": final_state["investment_debate_state"]["bear_history"],
-                "history": final_state["investment_debate_state"]["history"],
-                "current_response": final_state["investment_debate_state"][
-                    "current_response"
-                ],
-                "judge_decision": final_state["investment_debate_state"][
-                    "judge_decision"
-                ],
+                "bull_history": debate.get("bull_history", ""),
+                "bear_history": debate.get("bear_history", ""),
+                "history": debate.get("history", ""),
+                "current_response": debate.get("current_response", ""),
+                "judge_decision": debate.get("judge_decision", ""),
             },
-            "trader_investment_decision": final_state["trader_investment_plan"],
+            "trader_investment_decision": final_state.get("trader_investment_plan", ""),
             "risk_debate_state": {
-                "aggressive_history": final_state["risk_debate_state"]["aggressive_history"],
-                "conservative_history": final_state["risk_debate_state"]["conservative_history"],
-                "neutral_history": final_state["risk_debate_state"]["neutral_history"],
-                "history": final_state["risk_debate_state"]["history"],
-                "judge_decision": final_state["risk_debate_state"]["judge_decision"],
+                "aggressive_history": risk.get("aggressive_history", ""),
+                "conservative_history": risk.get("conservative_history", ""),
+                "neutral_history": risk.get("neutral_history", ""),
+                "history": risk.get("history", ""),
+                "judge_decision": risk.get("judge_decision", ""),
             },
-            "investment_plan": final_state["investment_plan"],
-            "final_trade_decision": final_state["final_trade_decision"],
+            "investment_plan": final_state.get("investment_plan", ""),
+            "final_trade_decision": final_state.get("final_trade_decision", ""),
         }
         self.log_states_dict[f"{ticker}:{trade_date}"] = state_log
 

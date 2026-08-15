@@ -46,6 +46,9 @@ _RATING_STYLE: Dict[str, Tuple[str, str]] = {
 _SECTION_TITLES: Dict[str, str] = {
     "market_report":          "Market Analysis",
     "sentiment_report":       "Sentiment Analysis",
+    "catalyst_report":        "Catalyst Analysis",
+    "draft_decision":         "Instrument PM — Draft",
+    "red_team_critique":      "Red Team Critique",
     "news_report":            "News Analysis",
     "fundamentals_report":    "Fundamentals Analysis",
     "investment_plan":        "Research Team Decision",

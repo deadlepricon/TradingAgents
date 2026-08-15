@@ -47,16 +47,15 @@ app = typer.Typer(
 class MessageBuffer:
     # Fixed teams that always run (not user-selectable)
     FIXED_AGENTS = {
-        "Research Team": ["Bull Researcher", "Bear Researcher", "Research Manager"],
-        "Trading Team": ["Trader"],
-        "Risk Management": ["Aggressive Analyst", "Neutral Analyst", "Conservative Analyst"],
-        "Portfolio Management": ["Portfolio Manager"],
+        "Decision": ["Instrument PM", "Red Team", "Portfolio Manager"],
     }
 
     # Analyst name mapping
     ANALYST_MAPPING = {
         "market": "Market Analyst",
         "social": "Sentiment Analyst",
+        "catalyst": "Catalyst Analyst",
+        # Superseded by "catalyst"; kept so a saved config still renders.
         "news": "News Analyst",
         "fundamentals": "Fundamentals Analyst",
     }
@@ -67,10 +66,11 @@ class MessageBuffer:
     REPORT_SECTIONS = {
         "market_report": ("market", "Market Analyst"),
         "sentiment_report": ("social", "Sentiment Analyst"),
+        "catalyst_report": ("catalyst", "Catalyst Analyst"),
         "news_report": ("news", "News Analyst"),
         "fundamentals_report": ("fundamentals", "Fundamentals Analyst"),
-        "investment_plan": (None, "Research Manager"),
-        "trader_investment_plan": (None, "Trader"),
+        "draft_decision": (None, "Instrument PM"),
+        "red_team_critique": (None, "Red Team"),
         "final_trade_decision": (None, "Portfolio Manager"),
     }
 
@@ -175,8 +175,11 @@ class MessageBuffer:
             section_titles = {
                 "market_report": "Market Analysis",
                 "sentiment_report": "Social Sentiment",
+                "catalyst_report": "Catalyst Analysis",
                 "news_report": "News Analysis",
                 "fundamentals_report": "Fundamentals Analysis",
+                "draft_decision": "Instrument PM — Draft Decision",
+                "red_team_critique": "Red Team Critique",
                 "investment_plan": "Research Team Decision",
                 "trader_investment_plan": "Trading Team Plan",
                 "final_trade_decision": "Portfolio Management Decision",
@@ -192,7 +195,10 @@ class MessageBuffer:
         report_parts = []
 
         # Analyst Team Reports - use .get() to handle missing sections
-        analyst_sections = ["market_report", "sentiment_report", "news_report", "fundamentals_report"]
+        analyst_sections = [
+            "market_report", "sentiment_report", "catalyst_report",
+            "news_report", "fundamentals_report",
+        ]
         if any(self.report_sections.get(section) for section in analyst_sections):
             report_parts.append("## Analyst Team Reports")
             if self.report_sections.get("market_report"):
@@ -203,6 +209,10 @@ class MessageBuffer:
                 report_parts.append(
                     f"### Social Sentiment\n{self.report_sections['sentiment_report']}"
                 )
+            if self.report_sections.get("catalyst_report"):
+                report_parts.append(
+                    f"### Catalyst Analysis\n{self.report_sections['catalyst_report']}"
+                )
             if self.report_sections.get("news_report"):
                 report_parts.append(
                     f"### News Analysis\n{self.report_sections['news_report']}"
@@ -212,15 +222,14 @@ class MessageBuffer:
                     f"### Fundamentals Analysis\n{self.report_sections['fundamentals_report']}"
                 )
 
-        # Research Team Reports
-        if self.report_sections.get("investment_plan"):
-            report_parts.append("## Research Team Decision")
-            report_parts.append(f"{self.report_sections['investment_plan']}")
+        # Instrument PM draft, then the red team's attack on it
+        if self.report_sections.get("draft_decision"):
+            report_parts.append("## Instrument PM — Draft Decision")
+            report_parts.append(f"{self.report_sections['draft_decision']}")
 
-        # Trading Team Reports
-        if self.report_sections.get("trader_investment_plan"):
-            report_parts.append("## Trading Team Plan")
-            report_parts.append(f"{self.report_sections['trader_investment_plan']}")
+        if self.report_sections.get("red_team_critique"):
+            report_parts.append("## Red Team Critique")
+            report_parts.append(f"{self.report_sections['red_team_critique']}")
 
         # Portfolio Management Decision
         if self.report_sections.get("final_trade_decision"):
@@ -288,13 +297,13 @@ def update_display(layout, spinner_text=None, stats_handler=None, start_time=Non
         "Analyst Team": [
             "Market Analyst",
             "Sentiment Analyst",
+            "Catalyst Analyst",
+            # Superseded by the Catalyst Analyst; shown only if a saved config
+            # still selects them.
             "News Analyst",
             "Fundamentals Analyst",
         ],
-        "Research Team": ["Bull Researcher", "Bear Researcher", "Research Manager"],
-        "Trading Team": ["Trader"],
-        "Risk Management": ["Aggressive Analyst", "Neutral Analyst", "Conservative Analyst"],
-        "Portfolio Management": ["Portfolio Manager"],
+        "Decision": ["Instrument PM", "Red Team", "Portfolio Manager"],
     }
 
     # Filter teams to only include agents that are in agent_status
@@ -473,7 +482,7 @@ def get_user_selections():
     welcome_content = f"{welcome_ascii}\n"
     welcome_content += "[bold green]TradingAgents: Multi-Agents LLM Financial Trading Framework - CLI[/bold green]\n\n"
     welcome_content += "[bold]Workflow Steps:[/bold]\n"
-    welcome_content += "I. Analyst Team → II. Research Team → III. Trader → IV. Risk Management → V. Portfolio Management\n\n"
+    welcome_content += "I. Analyst Team → II. Instrument PM (draft) → III. Red Team → IV. Portfolio Manager (final)\n\n"
     welcome_content += (
         "[dim]Built by [Tauric Research](https://github.com/TauricResearch)[/dim]"
     )
@@ -847,23 +856,28 @@ def display_complete_report(final_state):
 
 
 def update_research_team_status(status):
-    """Update status for research team members (not Trader)."""
-    research_team = ["Bull Researcher", "Bear Researcher", "Research Manager"]
-    for agent in research_team:
+    """Update status for the decision agents.
+
+    Name kept for callers that still reference it; the "research team" is now
+    the Instrument PM / Red Team / Portfolio Manager chain.
+    """
+    for agent in ("Instrument PM", "Red Team", "Portfolio Manager"):
         message_buffer.update_agent_status(agent, status)
 
 
 # Ordered list of analysts for status transitions
-ANALYST_ORDER = ["market", "social", "news", "fundamentals"]
+ANALYST_ORDER = ["market", "social", "catalyst", "news", "fundamentals"]
 ANALYST_AGENT_NAMES = {
     "market": "Market Analyst",
     "social": "Sentiment Analyst",
+    "catalyst": "Catalyst Analyst",
     "news": "News Analyst",
     "fundamentals": "Fundamentals Analyst",
 }
 ANALYST_REPORT_MAP = {
     "market": "market_report",
     "social": "sentiment_report",
+    "catalyst": "catalyst_report",
     "news": "news_report",
     "fundamentals": "fundamentals_report",
 }
@@ -878,7 +892,7 @@ def update_analyst_statuses(message_buffer, chunk, wall_time_tracker=None):
     - Analysts with reports = completed
     - First analyst without report = in_progress
     - Remaining analysts without reports = pending
-    - When all analysts done, set Bull Researcher to in_progress
+    - When all analysts done, set Instrument PM to in_progress
     """
     selected = message_buffer.selected_analysts
     found_active = False
@@ -908,10 +922,10 @@ def update_analyst_statuses(message_buffer, chunk, wall_time_tracker=None):
         else:
             message_buffer.update_agent_status(agent_name, "pending")
 
-    # When all analysts complete, transition research team to in_progress
+    # When all analysts complete, hand off to the decision chain
     if not found_active and selected:
-        if message_buffer.agent_status.get("Bull Researcher") == "pending":
-            message_buffer.update_agent_status("Bull Researcher", "in_progress")
+        if message_buffer.agent_status.get("Instrument PM") == "pending":
+            message_buffer.update_agent_status("Instrument PM", "in_progress")
 
 def extract_content_string(content):
     """Extract string content from various message formats.
@@ -1159,76 +1173,49 @@ def run_analysis(checkpoint: bool = False):
                 wall_time_tracker=analyst_wall_time_tracker,
             )
 
-            # Research Team - Handle Investment Debate State
+            # Decision chain: draft -> critique -> final. Each node writes a
+            # single state key, so status follows directly from what arrived.
+            if chunk.get("draft_decision"):
+                message_buffer.update_report_section(
+                    "draft_decision", chunk["draft_decision"]
+                )
+                message_buffer.update_agent_status("Instrument PM", "completed")
+                message_buffer.update_agent_status("Red Team", "in_progress")
+
+            if chunk.get("red_team_critique"):
+                message_buffer.update_report_section(
+                    "red_team_critique", chunk["red_team_critique"]
+                )
+                message_buffer.update_agent_status("Red Team", "completed")
+                message_buffer.update_agent_status("Portfolio Manager", "in_progress")
+
+            if chunk.get("final_trade_decision"):
+                message_buffer.update_report_section(
+                    "final_trade_decision", chunk["final_trade_decision"]
+                )
+                message_buffer.update_agent_status("Portfolio Manager", "completed")
+
+            # Superseded debate states. The merged graph never populates these;
+            # they still render when replaying a state produced by the old one.
             if chunk.get("investment_debate_state"):
                 debate_state = chunk["investment_debate_state"]
                 bull_hist = debate_state.get("bull_history", "").strip()
                 bear_hist = debate_state.get("bear_history", "").strip()
                 judge = debate_state.get("judge_decision", "").strip()
+                for label, content in (
+                    ("Bull Researcher Analysis", bull_hist),
+                    ("Bear Researcher Analysis", bear_hist),
+                    ("Research Manager Decision", judge),
+                ):
+                    if content:
+                        message_buffer.update_report_section(
+                            "investment_plan", f"### {label}\n{content}"
+                        )
 
-                # Only update status when there's actual content
-                if bull_hist or bear_hist:
-                    update_research_team_status("in_progress")
-                if bull_hist:
-                    message_buffer.update_report_section(
-                        "investment_plan", f"### Bull Researcher Analysis\n{bull_hist}"
-                    )
-                if bear_hist:
-                    message_buffer.update_report_section(
-                        "investment_plan", f"### Bear Researcher Analysis\n{bear_hist}"
-                    )
-                if judge:
-                    message_buffer.update_report_section(
-                        "investment_plan", f"### Research Manager Decision\n{judge}"
-                    )
-                    update_research_team_status("completed")
-                    message_buffer.update_agent_status("Trader", "in_progress")
-
-            # Trading Team
             if chunk.get("trader_investment_plan"):
                 message_buffer.update_report_section(
                     "trader_investment_plan", chunk["trader_investment_plan"]
                 )
-                if message_buffer.agent_status.get("Trader") != "completed":
-                    message_buffer.update_agent_status("Trader", "completed")
-                    message_buffer.update_agent_status("Aggressive Analyst", "in_progress")
-
-            # Risk Management Team - Handle Risk Debate State
-            if chunk.get("risk_debate_state"):
-                risk_state = chunk["risk_debate_state"]
-                agg_hist = risk_state.get("aggressive_history", "").strip()
-                con_hist = risk_state.get("conservative_history", "").strip()
-                neu_hist = risk_state.get("neutral_history", "").strip()
-                judge = risk_state.get("judge_decision", "").strip()
-
-                if agg_hist:
-                    if message_buffer.agent_status.get("Aggressive Analyst") != "completed":
-                        message_buffer.update_agent_status("Aggressive Analyst", "in_progress")
-                    message_buffer.update_report_section(
-                        "final_trade_decision", f"### Aggressive Analyst Analysis\n{agg_hist}"
-                    )
-                if con_hist:
-                    if message_buffer.agent_status.get("Conservative Analyst") != "completed":
-                        message_buffer.update_agent_status("Conservative Analyst", "in_progress")
-                    message_buffer.update_report_section(
-                        "final_trade_decision", f"### Conservative Analyst Analysis\n{con_hist}"
-                    )
-                if neu_hist:
-                    if message_buffer.agent_status.get("Neutral Analyst") != "completed":
-                        message_buffer.update_agent_status("Neutral Analyst", "in_progress")
-                    message_buffer.update_report_section(
-                        "final_trade_decision", f"### Neutral Analyst Analysis\n{neu_hist}"
-                    )
-                if judge:
-                    if message_buffer.agent_status.get("Portfolio Manager") != "completed":
-                        message_buffer.update_agent_status("Portfolio Manager", "in_progress")
-                        message_buffer.update_report_section(
-                            "final_trade_decision", f"### Portfolio Manager Decision\n{judge}"
-                        )
-                        message_buffer.update_agent_status("Aggressive Analyst", "completed")
-                        message_buffer.update_agent_status("Conservative Analyst", "completed")
-                        message_buffer.update_agent_status("Neutral Analyst", "completed")
-                        message_buffer.update_agent_status("Portfolio Manager", "completed")
 
             # Update the display
             update_display(layout, stats_handler=stats_handler, start_time=start_time)

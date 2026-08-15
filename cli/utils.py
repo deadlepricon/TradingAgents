@@ -17,8 +17,7 @@ TICKER_INPUT_EXAMPLES = "SPY, 0700.HK, BTC-USD"
 ANALYST_ORDER = [
     ("Market Analyst", AnalystType.MARKET),
     ("Sentiment Analyst", AnalystType.SOCIAL),
-    ("News Analyst", AnalystType.NEWS),
-    ("Fundamentals Analyst", AnalystType.FUNDAMENTALS),
+    ("Catalyst Analyst (events, news, fundamentals)", AnalystType.CATALYST),
 ]
 
 CRYPTO_SUFFIXES = ("-USD", "-USDT", "-USDC", "-BTC", "-ETH")
@@ -68,6 +67,13 @@ def detect_asset_type(ticker: str) -> AssetType:
 def filter_analysts_for_asset_type(
     analysts: List[AnalystType], asset_type: AssetType
 ) -> List[AnalystType]:
+    """Drop analysts that cannot say anything true about this asset type.
+
+    Only the standalone Fundamentals analyst is dropped for crypto. The
+    Catalyst analyst stays: it branches internally, covering news and macro
+    for a coin and stating plainly that the fundamental picture is incomplete
+    rather than inventing company analysis for something with no company.
+    """
     if asset_type != AssetType.CRYPTO:
         return analysts
     return [

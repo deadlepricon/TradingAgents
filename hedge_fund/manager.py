@@ -381,8 +381,10 @@ class HedgeFundManager:
             lines.append("#### Layer 1 — Analyst Reports")
             for label, key in (
                 ("Market / Technical", "market_report"),
-                ("Fundamentals", "fundamentals_report"),
+                ("Catalysts (events, news, fundamentals)", "catalyst_report"),
                 ("Sentiment", "sentiment_report"),
+                # Populated only by the superseded split analysts.
+                ("Fundamentals", "fundamentals_report"),
                 ("News", "news_report"),
             ):
                 content = self._clip(signal.get(key, ""), 1200)

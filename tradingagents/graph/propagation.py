@@ -23,6 +23,7 @@ class Propagator:
         past_context: str = "",
         instrument_context: str = "",
         ticker_brief: str = "",
+        risk_report: str = "",
     ) -> Dict[str, Any]:
         """Create the initial state for the agent graph.
 
@@ -74,6 +75,10 @@ class Propagator:
             "fundamentals_report": "",
             "sentiment_report": "",
             "news_report": "",
+            "catalyst_report": "",
+            "draft_decision": "",
+            "red_team_critique": "",
+            "risk_report": risk_report,
         }
 
     def get_graph_args(self, callbacks: Optional[List] = None) -> Dict[str, Any]:

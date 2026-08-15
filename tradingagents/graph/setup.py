@@ -8,6 +8,7 @@ from tradingagents.agents import *
 from tradingagents.agents.utils.agent_states import AgentState
 
 from .analyst_execution import (
+    DEFAULT_ANALYSTS,
     AnalystNodeSpec,
     build_analyst_execution_plan,
     build_analyst_waves,
@@ -84,17 +85,24 @@ class GraphSetup:
 
         return run_analyst_subgraph
 
-    def setup_graph(
-        self, selected_analysts=["market", "social", "news", "fundamentals"]
-    ):
+    def setup_graph(self, selected_analysts=DEFAULT_ANALYSTS):
         """Set up and compile the agent workflow graph.
 
+        The decision half of the graph is now linear::
+
+            analysts -> Instrument PM (draft) -> Red Team -> Instrument PM (final)
+
+        replacing the previous Bull/Bear debate -> Research Manager -> Trader ->
+        three-way risk debate -> Portfolio Manager chain. That chain converted
+        the same evidence into a rating four times, and its five advocacy
+        agents argued into a vacuum under the default single round.
+
         Args:
-            selected_analysts (list): List of analyst types to include. Options are:
+            selected_analysts (list): Analyst types to include:
                 - "market": Market analyst
-                - "social": Social media analyst
-                - "news": News analyst
-                - "fundamentals": Fundamentals analyst
+                - "social": Sentiment analyst
+                - "catalyst": Catalyst analyst (news + fundamentals)
+                - "news" / "fundamentals": deprecated, superseded by "catalyst"
         """
         plan = build_analyst_execution_plan(
             selected_analysts,
@@ -104,21 +112,16 @@ class GraphSetup:
         analyst_factories = {
             "market": lambda: create_market_analyst(self.quick_thinking_llm),
             "social": lambda: create_sentiment_analyst(self.quick_thinking_llm),
+            "catalyst": lambda: create_catalyst_analyst(self.quick_thinking_llm),
             "news": lambda: create_news_analyst(self.quick_thinking_llm),
             "fundamentals": lambda: create_fundamentals_analyst(self.quick_thinking_llm),
         }
 
-        # Create researcher and manager nodes
-        bull_researcher_node = create_bull_researcher(self.quick_thinking_llm)
-        bear_researcher_node = create_bear_researcher(self.quick_thinking_llm)
-        research_manager_node = create_research_manager(self.deep_thinking_llm)
-        trader_node = create_trader(self.quick_thinking_llm)
-
-        # Create risk analysis nodes
-        aggressive_analyst = create_aggressive_debator(self.quick_thinking_llm)
-        neutral_analyst = create_neutral_debator(self.quick_thinking_llm)
-        conservative_analyst = create_conservative_debator(self.quick_thinking_llm)
-        portfolio_manager_node = create_portfolio_manager(self.deep_thinking_llm)
+        # The instrument PM owns the whole call and runs either side of the red
+        # team, so it gets the deep model; the red team runs on the quick one.
+        pm_draft_node = create_instrument_pm(self.deep_thinking_llm, phase="draft")
+        red_team_node = create_red_team(self.quick_thinking_llm)
+        pm_final_node = create_instrument_pm(self.deep_thinking_llm, phase="final")
 
         # Create workflow
         workflow = StateGraph(AgentState)
@@ -144,15 +147,10 @@ class GraphSetup:
                 workflow.add_node(spec.clear_node, create_msg_delete())
                 workflow.add_node(spec.tool_node, self.tool_nodes[spec.key])
 
-        # Add other nodes
-        workflow.add_node("Bull Researcher", bull_researcher_node)
-        workflow.add_node("Bear Researcher", bear_researcher_node)
-        workflow.add_node("Research Manager", research_manager_node)
-        workflow.add_node("Trader", trader_node)
-        workflow.add_node("Aggressive Analyst", aggressive_analyst)
-        workflow.add_node("Neutral Analyst", neutral_analyst)
-        workflow.add_node("Conservative Analyst", conservative_analyst)
-        workflow.add_node("Portfolio Manager", portfolio_manager_node)
+        # Add decision nodes
+        workflow.add_node("Instrument PM", pm_draft_node)
+        workflow.add_node("Red Team", red_team_node)
+        workflow.add_node("Portfolio Manager", pm_final_node)
 
         # Define edges
         if parallel_analysts:
@@ -167,7 +165,7 @@ class GraphSetup:
                 for spec in wave:
                     workflow.add_edge(sources, spec.agent_node)
             workflow.add_edge(
-                [spec.agent_node for spec in waves[-1]], "Bull Researcher"
+                [spec.agent_node for spec in waves[-1]], "Instrument PM"
             )
         else:
             # Start with the first analyst
@@ -187,56 +185,16 @@ class GraphSetup:
                 )
                 workflow.add_edge(current_tools, current_analyst)
 
-                # Connect to next analyst or to Bull Researcher if this is the last analyst
+                # Connect to next analyst, or to the decision half of the graph
                 if i < len(plan.specs) - 1:
                     workflow.add_edge(current_clear, plan.specs[i + 1].agent_node)
                 else:
-                    workflow.add_edge(current_clear, "Bull Researcher")
+                    workflow.add_edge(current_clear, "Instrument PM")
 
-        # Add remaining edges
-        workflow.add_conditional_edges(
-            "Bull Researcher",
-            self.conditional_logic.should_continue_debate,
-            {
-                "Bear Researcher": "Bear Researcher",
-                "Research Manager": "Research Manager",
-            },
-        )
-        workflow.add_conditional_edges(
-            "Bear Researcher",
-            self.conditional_logic.should_continue_debate,
-            {
-                "Bull Researcher": "Bull Researcher",
-                "Research Manager": "Research Manager",
-            },
-        )
-        workflow.add_edge("Research Manager", "Trader")
-        workflow.add_edge("Trader", "Aggressive Analyst")
-        workflow.add_conditional_edges(
-            "Aggressive Analyst",
-            self.conditional_logic.should_continue_risk_analysis,
-            {
-                "Conservative Analyst": "Conservative Analyst",
-                "Portfolio Manager": "Portfolio Manager",
-            },
-        )
-        workflow.add_conditional_edges(
-            "Conservative Analyst",
-            self.conditional_logic.should_continue_risk_analysis,
-            {
-                "Neutral Analyst": "Neutral Analyst",
-                "Portfolio Manager": "Portfolio Manager",
-            },
-        )
-        workflow.add_conditional_edges(
-            "Neutral Analyst",
-            self.conditional_logic.should_continue_risk_analysis,
-            {
-                "Aggressive Analyst": "Aggressive Analyst",
-                "Portfolio Manager": "Portfolio Manager",
-            },
-        )
-
+        # Decision half: draft, attack, revise. Linear — no conditional edges,
+        # because there is no longer a turn-taking debate to arbitrate.
+        workflow.add_edge("Instrument PM", "Red Team")
+        workflow.add_edge("Red Team", "Portfolio Manager")
         workflow.add_edge("Portfolio Manager", END)
 
         return workflow

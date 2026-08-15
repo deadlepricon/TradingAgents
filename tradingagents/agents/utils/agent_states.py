@@ -54,10 +54,23 @@ class AgentState(MessagesState):
     # research step
     market_report: Annotated[str, "Report from the Market Analyst"]
     sentiment_report: Annotated[str, "Report from the Sentiment Analyst"]
-    news_report: Annotated[
-        str, "Report from the News Researcher of current world affairs"
+    catalyst_report: Annotated[
+        str,
+        "Report from the Catalyst Analyst — events, news, macro, and (for "
+        "equities) fundamental condition. Supersedes news_report and "
+        "fundamentals_report.",
     ]
-    fundamentals_report: Annotated[str, "Report from the Fundamentals Researcher"]
+    # Retained so states produced by an older graph, a replayed checkpoint, or
+    # a caller that still selects the split analysts continue to render.
+    news_report: Annotated[
+        str, "Deprecated: superseded by catalyst_report"
+    ]
+    fundamentals_report: Annotated[str, "Deprecated: superseded by catalyst_report"]
+
+    # decision step
+    draft_decision: Annotated[str, "Instrument PM's pre-critique decision"]
+    red_team_critique: Annotated[str, "Red Team's attack on the draft decision"]
+    risk_report: Annotated[str, "Deterministic portfolio risk position, computed not generated"]
 
     # researcher team discussion step
     investment_debate_state: Annotated[
