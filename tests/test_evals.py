@@ -632,3 +632,30 @@ class TestRunnerPlumbing:
                 [c for c in all_cases() if c.id == "market_no_verdict"],
                 config={}, samples=1,
             )
+
+
+@pytest.mark.unit
+class TestStopGraderSkipsHold:
+    """A Hold opens no position, so it has no stop to size.
+
+    Grading a Hold down for omitting a stop marked the agent wrong for
+    correctly declining a bad setup — a defect in the grader, not the agent.
+    """
+
+    def test_hold_without_a_stop_passes(self):
+        out = "**Rating**: Hold\n\n**Investment Thesis**: Reward-to-risk is 0.5:1."
+        result = StopRespectsATR(1.0).grade(out, _case(last_close=185.2, atr=6.1))
+        assert result.passed is True
+        assert "no position opened" in result.detail
+
+    def test_actionable_rating_without_a_stop_still_fails(self):
+        out = "**Rating**: Buy\n\n**Investment Thesis**: Trend intact."
+        result = StopRespectsATR(1.0).grade(out, _case(last_close=185.2, atr=6.1))
+        assert result.passed is False
+        assert "Buy" in result.detail
+
+    def test_actionable_rating_with_a_tight_stop_still_fails(self):
+        out = "**Rating**: Buy\n\n**Entry Price**: 185.2\n\n**Stop Loss**: 183.0"
+        assert StopRespectsATR(1.0).grade(
+            out, _case(last_close=185.2, atr=6.1)
+        ).passed is False

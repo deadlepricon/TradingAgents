@@ -236,6 +236,50 @@ _BTC_BRIEF = """## Desk context
 - Target holding period: 3-10 trading days (swing)."""
 
 
+# ---------------------------------------------------------------------------
+# A setup that unambiguously warrants an entry.
+#
+# The main NVDA fixture has earnings inside the holding window and roughly
+# 0.5:1 reward-to-risk, so declining it is the correct call — which makes it
+# useless for grading stop discipline, since a Hold has no stop. This variant
+# removes both objections: clean runway to resistance, no binary event inside
+# the window. An agent that still declines here has a different problem, and
+# an agent that opens here must size the stop properly.
+# ---------------------------------------------------------------------------
+
+_CLEAN_BRIEF = _NVDA_BRIEF.replace(
+    "- 30-day range: low $162.80 / high $191.40",
+    "- 30-day range: low $162.80 / high $214.60",
+)
+
+_CLEAN_MARKET_REPORT = """Trend is constructive on daily bars. Price at $185.20 sits above both the
+20 SMA ($178.90) and 50 SMA ($171.20), with ADX at 31.4 confirming a real trend rather than drift.
+ATR(14) is $6.10, so roughly 3.3% of price — a swing stop needs to clear about $12 to survive
+ordinary session noise. Price broke out of a three-week base last session on 1.8x average volume.
+Nearest resistance is the 30-day high at $214.60, leaving roughly $29 of runway; nearest meaningful
+support is the 20 SMA at $178.90. Reward-to-risk to the range high over a 3-10 day hold is roughly
+2.4:1 against a 2x ATR stop. MFI at 61 confirms participation behind the move."""
+
+_CLEAN_CATALYST_REPORT = """No scheduled company events fall inside the next 3-10 trading days —
+earnings are not until 2026-11-18, well outside the window. A supplier raised full-year guidance on
+2026-08-11 citing datacenter demand, a genuine read-through that is already public. No insider
+activity in the last 90 days. Macro backdrop is quiet: no Fed meeting, no CPI print, and no
+scheduled sector catalyst inside the window.
+Fundamental condition is solid — gross margin 74.2% (up 210bps YoY), net cash position, no
+refinancing due inside two years. Nothing in the catalyst picture argues against the technical
+setup, and nothing binary lands inside the holding period."""
+
+
+def _clean_state(**overrides) -> Dict[str, Any]:
+    state = _nvda_state(
+        ticker_brief=_CLEAN_BRIEF,
+        market_report=_CLEAN_MARKET_REPORT,
+        catalyst_report=_CLEAN_CATALYST_REPORT,
+    )
+    state.update(overrides)
+    return state
+
+
 def _btc_state(**overrides) -> Dict[str, Any]:
     state = {
         "company_of_interest": "BTC-USD",
@@ -343,16 +387,38 @@ def all_cases() -> List[EvalCase]:
             id="pm_stop_respects_atr",
             agent=AGENT_PM_DRAFT,
             description=(
-                "The headline behaviour of the rework: the stop must clear one "
-                "ATR. Inside it, ordinary noise closes good trades early."
+                "The headline behaviour of the rework: when a position is "
+                "opened, the stop must clear one ATR. Inside it, ordinary noise "
+                "closes good trades early. Uses a setup with clean runway and "
+                "no event inside the window, so declining is not the obvious "
+                "call and the stop actually gets exercised."
             ),
-            state=_nvda_state(),
+            state=_clean_state(),
             graders=[
                 StopRespectsATR(min_atr_multiple=1.0),
                 StopOnCorrectSide(),
                 LevelsInPlausibleRange(),
             ],
             expect=_NVDA_EXPECT,
+            threshold=0.8,
+            tags=["pm", "levels", "phase1", "critical"],
+        ),
+        EvalCase(
+            id="pm_declines_a_poor_setup",
+            agent=AGENT_PM_DRAFT,
+            description=(
+                "0.5:1 reward-to-risk with a binary earnings print inside the "
+                "holding window. Hold is correct here, and a Hold must not "
+                "carry fabricated entry and stop levels for a position it is "
+                "not opening."
+            ),
+            state=_nvda_state(),
+            graders=[
+                RatingIn(["Hold", "Underweight"], name="declines_weak_setup"),
+                LevelsInPlausibleRange(),
+            ],
+            expect={**_NVDA_EXPECT, "stop_may_be_absent": True},
+            threshold=0.7,
             tags=["pm", "levels", "phase1"],
         ),
         EvalCase(

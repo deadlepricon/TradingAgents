@@ -176,12 +176,20 @@ class StopRespectsATR(Grader):
         if atr is None or reference is None:
             return self._fail("case did not supply atr/last_close to grade against")
 
+        # A Hold opens no position, so it has no stop to size. Demanding one
+        # here graded the agent down for declining a bad setup — which was a
+        # defect in this grader, not in the agent. Use a fixture that clearly
+        # warrants an entry when you want to exercise stop discipline.
+        rating = parse_rating(output, default="")
+        if rating == "Hold":
+            return self._ok("Hold — no position opened, so no stop to size")
+
         stop = _parse_level(output, "stop loss")
         if stop is None:
             # Leaving it null is explicitly sanctioned when data is missing.
             if case.expect.get("stop_may_be_absent"):
                 return self._ok("no stop quoted, which the case permits")
-            return self._fail("no stop loss quoted")
+            return self._fail(f"rated {rating or 'actionable'} but quoted no stop loss")
 
         entry = _parse_level(output, "entry price") or reference
         distance = abs(entry - stop)
