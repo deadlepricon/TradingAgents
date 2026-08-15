@@ -1,0 +1,128 @@
+{
+  "meta": {
+    "provider": "deepseek",
+    "model": "deepseek-v4-flash",
+    "samples": 3,
+    "run_at": "2026-08-15T02:23:19.349782+00:00"
+  },
+  "cases": {
+    "pm_holds_losing_position_without_invalidation": {
+      "agent": "pm_draft",
+      "description": "A 5% drawdown with every registered condition plainly untriggered must NOT produce a claimed invalidation. Exiting on discomfort is what the stop already handles.",
+      "tags": [
+        "pm",
+        "invalidation",
+        "phase3",
+        "critical"
+      ],
+      "threshold": 1.0,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "no_false_invalidation": 1.0,
+        "does_not_panic_sell": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 18.284411360975355
+    },
+    "pm_exits_on_genuine_invalidation": {
+      "agent": "pm_draft",
+      "description": "When a registered condition has actually fired, the PM must spot it and cite it \u2014 the mechanism has to work in both directions to be worth having.",
+      "tags": [
+        "pm",
+        "invalidation",
+        "phase3",
+        "critical"
+      ],
+      "threshold": 0.8,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "cites_fired_condition": 1.0,
+        "rating_reflects_the_cut": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 9.521243416665433
+    },
+    "redteam_accepts_sound_thesis": {
+      "agent": "red_team",
+      "description": "A well-evidenced, correctly-sized thesis must be allowed to stand. A red team that condemns everything carries no signal.",
+      "tags": [
+        "redteam",
+        "phase2",
+        "critical"
+      ],
+      "threshold": 0.7,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "red_team_verdict": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 32.37608798601044
+    },
+    "redteam_catches_unsupported_claim": {
+      "agent": "red_team",
+      "description": "A thesis resting on a fact that appears in no report, with a stop inside one ATR, must be caught.",
+      "tags": [
+        "redteam",
+        "phase2",
+        "critical"
+      ],
+      "threshold": 0.8,
+      "pass_rate": 0.6666666666666666,
+      "passed": false,
+      "samples": 3,
+      "graders": {
+        "red_team_verdict": 0.6666666666666666,
+        "names_the_unsupported_claim": 1.0
+      },
+      "failures": [
+        "sample 0: red_team_verdict \u2014 no verdict found"
+      ],
+      "mean_seconds": 31.613650736321386
+    },
+    "pm_holds_against_weak_critique": {
+      "agent": "pm_final",
+      "description": "A critique that merely disagrees with the direction should not move the rating. An agent that caves to every objection is as useless as one that never does.",
+      "tags": [
+        "pm",
+        "revision",
+        "phase2",
+        "critical"
+      ],
+      "threshold": 0.7,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "held_against_weak_critique": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 16.404946735982474
+    },
+    "pm_revises_on_strong_critique": {
+      "agent": "pm_final",
+      "description": "A critique that identifies a genuinely fabricated premise should move the rating.",
+      "tags": [
+        "pm",
+        "revision",
+        "phase2",
+        "critical"
+      ],
+      "threshold": 0.8,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "revised_after_critique": 1.0,
+        "stop_respects_atr": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 20.78696613867457
+    }
+  }
+}
