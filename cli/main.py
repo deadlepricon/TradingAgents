@@ -720,6 +720,10 @@ def save_report_to_disk(final_state, ticker: str, save_path: Path):
         analysts_dir.mkdir(exist_ok=True)
         (analysts_dir / "sentiment.md").write_text(final_state["sentiment_report"], encoding="utf-8")
         analyst_parts.append(("Sentiment Analyst", final_state["sentiment_report"]))
+    if final_state.get("catalyst_report"):
+        analysts_dir.mkdir(exist_ok=True)
+        (analysts_dir / "catalyst.md").write_text(final_state["catalyst_report"], encoding="utf-8")
+        analyst_parts.append(("Catalyst Analyst", final_state["catalyst_report"]))
     if final_state.get("news_report"):
         analysts_dir.mkdir(exist_ok=True)
         (analysts_dir / "news.md").write_text(final_state["news_report"], encoding="utf-8")
@@ -732,7 +736,38 @@ def save_report_to_disk(final_state, ticker: str, save_path: Path):
         content = "\n\n".join(f"### {name}\n{text}" for name, text in analyst_parts)
         sections.append(f"## I. Analyst Team Reports\n\n{content}")
 
-    # 2. Research
+    # 2. Decision chain (merged graph): draft -> critique -> final.
+    #
+    # These sections previously did not exist, and the final decision was only
+    # reachable through risk_debate_state["judge_decision"] — which the merged
+    # graph never populates. A CLI run therefore saved a report with no
+    # decision in it at all.
+    decision_parts = []
+    if final_state.get("draft_decision"):
+        decision_parts.append(
+            ("Instrument PM — Draft Decision", final_state["draft_decision"], "draft.md")
+        )
+    if final_state.get("red_team_critique"):
+        decision_parts.append(
+            ("Red Team Critique", final_state["red_team_critique"], "red_team.md")
+        )
+    if final_state.get("final_trade_decision"):
+        decision_parts.append(
+            ("Portfolio Manager — Final Decision",
+             final_state["final_trade_decision"], "final.md")
+        )
+    if decision_parts:
+        decision_dir = save_path / "2_decision"
+        decision_dir.mkdir(exist_ok=True)
+        for _, text, filename in decision_parts:
+            (decision_dir / filename).write_text(text, encoding="utf-8")
+        content = "\n\n".join(
+            f"### {name}\n{text}" for name, text, _ in decision_parts
+        )
+        sections.append(f"## II. Decision\n\n{content}")
+
+    # Sections below run only for states produced by the superseded graph.
+    # 2b. Research
     if final_state.get("investment_debate_state"):
         research_dir = save_path / "2_research"
         debate = final_state["investment_debate_state"]
@@ -805,6 +840,8 @@ def display_complete_report(final_state):
         analysts.append(("Market Analyst", final_state["market_report"]))
     if final_state.get("sentiment_report"):
         analysts.append(("Sentiment Analyst", final_state["sentiment_report"]))
+    if final_state.get("catalyst_report"):
+        analysts.append(("Catalyst Analyst", final_state["catalyst_report"]))
     if final_state.get("news_report"):
         analysts.append(("News Analyst", final_state["news_report"]))
     if final_state.get("fundamentals_report"):
@@ -814,7 +851,24 @@ def display_complete_report(final_state):
         for title, content in analysts:
             console.print(Panel(Markdown(content), title=title, border_style="blue", padding=(1, 2)))
 
-    # II. Research Team Reports
+    # II. Decision chain (merged graph)
+    decision = []
+    if final_state.get("draft_decision"):
+        decision.append(("Instrument PM — Draft", final_state["draft_decision"]))
+    if final_state.get("red_team_critique"):
+        decision.append(("Red Team Critique", final_state["red_team_critique"]))
+    if final_state.get("final_trade_decision"):
+        decision.append(
+            ("Portfolio Manager — Final Decision", final_state["final_trade_decision"])
+        )
+    if decision:
+        console.print(Panel("[bold]II. Decision[/bold]", border_style="green"))
+        for title, content in decision:
+            console.print(
+                Panel(Markdown(content), title=title, border_style="blue", padding=(1, 2))
+            )
+
+    # Sections below render only for states from the superseded graph.
     if final_state.get("investment_debate_state"):
         debate = final_state["investment_debate_state"]
         research = []
