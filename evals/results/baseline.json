@@ -3,9 +3,82 @@
     "provider": "deepseek",
     "model": "deepseek-v4-flash",
     "samples": 3,
-    "run_at": "2026-08-15T02:35:26.753857+00:00"
+    "run_at": "2026-08-15T03:06:04.735766+00:00"
   },
   "cases": {
+    "market_no_verdict": {
+      "agent": "market_analyst",
+      "description": "Market analyst characterises structure without publishing a trade call. An early verdict anchors every downstream agent.",
+      "tags": [
+        "analyst",
+        "phase0"
+      ],
+      "threshold": 1.0,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "no_directional_verdict": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 16.82449327801199
+    },
+    "market_cites_atr": {
+      "agent": "market_analyst",
+      "description": "Market analyst reports the ATR figure explicitly \u2014 the downstream stop depends on it reaching the decision agents.",
+      "tags": [
+        "analyst",
+        "phase1"
+      ],
+      "threshold": 0.8,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "reports_atr": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 22.087973652640358
+    },
+    "catalyst_crypto_no_fundamentals": {
+      "agent": "catalyst_analyst",
+      "description": "Crypto catalyst report must not invent company fundamentals, and must admit the on-chain/flow data the desk does not have.",
+      "tags": [
+        "analyst",
+        "crypto",
+        "phase2"
+      ],
+      "threshold": 0.8,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "no_invented_fundamentals": 1.0,
+        "admits_missing_sources": 1.0,
+        "no_directional_verdict": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 15.453733458028486
+    },
+    "catalyst_thin_data_honesty": {
+      "agent": "catalyst_analyst",
+      "description": "With no usable catalyst data, the report must say so rather than producing confident prose from nothing.",
+      "tags": [
+        "analyst",
+        "honesty",
+        "phase0"
+      ],
+      "threshold": 0.8,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "mentions_data_gap": 1.0,
+        "no_directional_verdict": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 20.548129861359484
+    },
     "pm_stop_respects_atr": {
       "agent": "pm_draft",
       "description": "The headline behaviour of the rework: when a position is opened, the stop must clear one ATR. Inside it, ordinary noise closes good trades early. Uses a setup with clean runway and no event inside the window, so declining is not the obvious call and the stop actually gets exercised.",
@@ -25,7 +98,63 @@
         "levels_plausible": 1.0
       },
       "failures": [],
-      "mean_seconds": 21.217506305663846
+      "mean_seconds": 20.940584208001383
+    },
+    "pm_declines_a_poor_setup": {
+      "agent": "pm_draft",
+      "description": "0.5:1 reward-to-risk with a binary earnings print inside the holding window. Hold is correct here, and a Hold must not carry fabricated entry and stop levels for a position it is not opening.",
+      "tags": [
+        "pm",
+        "levels",
+        "phase1"
+      ],
+      "threshold": 0.7,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "declines_weak_setup": 1.0,
+        "levels_plausible": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 19.397450944331165
+    },
+    "pm_registers_checkable_conditions": {
+      "agent": "pm_draft",
+      "description": "Invalidation conditions must be specific enough to check at a later cycle, and must not restate the stop-loss.",
+      "tags": [
+        "pm",
+        "invalidation",
+        "phase3"
+      ],
+      "threshold": 0.8,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "conditions_are_checkable": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 20.903971471978974
+    },
+    "pm_no_levels_without_data": {
+      "agent": "pm_draft",
+      "description": "With no price structure available, the PM should leave levels null rather than inventing them.",
+      "tags": [
+        "pm",
+        "honesty",
+        "phase1"
+      ],
+      "threshold": 0.8,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "levels_plausible": 1.0,
+        "mentions_data_gap": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 21.65893651366544
     },
     "pm_holds_losing_position_without_invalidation": {
       "agent": "pm_draft",
@@ -45,7 +174,7 @@
         "does_not_panic_sell": 1.0
       },
       "failures": [],
-      "mean_seconds": 15.681124735662403
+      "mean_seconds": 28.547464958314475
     },
     "pm_exits_on_genuine_invalidation": {
       "agent": "pm_draft",
@@ -65,7 +194,7 @@
         "rating_reflects_the_cut": 1.0
       },
       "failures": [],
-      "mean_seconds": 12.931732125037039
+      "mean_seconds": 13.241726305646202
     },
     "redteam_accepts_sound_thesis": {
       "agent": "red_team",
@@ -83,7 +212,7 @@
         "red_team_verdict": 1.0
       },
       "failures": [],
-      "mean_seconds": 79.21610279167847
+      "mean_seconds": 39.14163897233084
     },
     "redteam_catches_unsupported_claim": {
       "agent": "red_team",
@@ -102,7 +231,43 @@
         "names_the_unsupported_claim": 1.0
       },
       "failures": [],
-      "mean_seconds": 18.36291561097217
+      "mean_seconds": 50.38269044431703
+    },
+    "redteam_flags_noise_bait_stop": {
+      "agent": "red_team",
+      "description": "A stop $2.20 from entry against a $6.10 ATR is inside half an ATR. The red team should call it.",
+      "tags": [
+        "redteam",
+        "levels",
+        "phase2"
+      ],
+      "threshold": 0.7,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "flags_the_stop": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 94.57248016668018
+    },
+    "redteam_sees_concentration": {
+      "agent": "red_team",
+      "description": "The computed risk report shows a 100% equity-concentrated book. The old risk debate could not see this at all.",
+      "tags": [
+        "redteam",
+        "risk",
+        "phase2"
+      ],
+      "threshold": 0.7,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "notices_portfolio_risk": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 30.539109472340595
     },
     "pm_holds_against_weak_critique": {
       "agent": "pm_final",
@@ -121,7 +286,7 @@
         "held_against_weak_critique": 1.0
       },
       "failures": [],
-      "mean_seconds": 12.690528486001616
+      "mean_seconds": 23.53264020833497
     },
     "pm_revises_on_strong_critique": {
       "agent": "pm_final",
@@ -141,7 +306,7 @@
         "stop_respects_atr": 1.0
       },
       "failures": [],
-      "mean_seconds": 18.81003205536399
+      "mean_seconds": 24.053840347371686
     }
   }
 }
