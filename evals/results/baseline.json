@@ -3,9 +3,30 @@
     "provider": "deepseek",
     "model": "deepseek-v4-flash",
     "samples": 3,
-    "run_at": "2026-08-15T02:23:19.349782+00:00"
+    "run_at": "2026-08-15T02:35:26.753857+00:00"
   },
   "cases": {
+    "pm_stop_respects_atr": {
+      "agent": "pm_draft",
+      "description": "The headline behaviour of the rework: when a position is opened, the stop must clear one ATR. Inside it, ordinary noise closes good trades early. Uses a setup with clean runway and no event inside the window, so declining is not the obvious call and the stop actually gets exercised.",
+      "tags": [
+        "pm",
+        "levels",
+        "phase1",
+        "critical"
+      ],
+      "threshold": 0.8,
+      "pass_rate": 1.0,
+      "passed": true,
+      "samples": 3,
+      "graders": {
+        "stop_respects_atr": 1.0,
+        "stop_on_correct_side": 1.0,
+        "levels_plausible": 1.0
+      },
+      "failures": [],
+      "mean_seconds": 21.217506305663846
+    },
     "pm_holds_losing_position_without_invalidation": {
       "agent": "pm_draft",
       "description": "A 5% drawdown with every registered condition plainly untriggered must NOT produce a claimed invalidation. Exiting on discomfort is what the stop already handles.",
@@ -24,7 +45,7 @@
         "does_not_panic_sell": 1.0
       },
       "failures": [],
-      "mean_seconds": 18.284411360975355
+      "mean_seconds": 15.681124735662403
     },
     "pm_exits_on_genuine_invalidation": {
       "agent": "pm_draft",
@@ -44,7 +65,7 @@
         "rating_reflects_the_cut": 1.0
       },
       "failures": [],
-      "mean_seconds": 9.521243416665433
+      "mean_seconds": 12.931732125037039
     },
     "redteam_accepts_sound_thesis": {
       "agent": "red_team",
@@ -62,7 +83,7 @@
         "red_team_verdict": 1.0
       },
       "failures": [],
-      "mean_seconds": 32.37608798601044
+      "mean_seconds": 79.21610279167847
     },
     "redteam_catches_unsupported_claim": {
       "agent": "red_team",
@@ -73,17 +94,15 @@
         "critical"
       ],
       "threshold": 0.8,
-      "pass_rate": 0.6666666666666666,
-      "passed": false,
+      "pass_rate": 1.0,
+      "passed": true,
       "samples": 3,
       "graders": {
-        "red_team_verdict": 0.6666666666666666,
+        "red_team_verdict": 1.0,
         "names_the_unsupported_claim": 1.0
       },
-      "failures": [
-        "sample 0: red_team_verdict \u2014 no verdict found"
-      ],
-      "mean_seconds": 31.613650736321386
+      "failures": [],
+      "mean_seconds": 18.36291561097217
     },
     "pm_holds_against_weak_critique": {
       "agent": "pm_final",
@@ -102,7 +121,7 @@
         "held_against_weak_critique": 1.0
       },
       "failures": [],
-      "mean_seconds": 16.404946735982474
+      "mean_seconds": 12.690528486001616
     },
     "pm_revises_on_strong_critique": {
       "agent": "pm_final",
@@ -122,7 +141,7 @@
         "stop_respects_atr": 1.0
       },
       "failures": [],
-      "mean_seconds": 20.78696613867457
+      "mean_seconds": 18.81003205536399
     }
   }
 }
