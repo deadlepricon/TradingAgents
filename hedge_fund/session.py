@@ -1042,6 +1042,68 @@ class HedgeFundSession:
 
         return None
 
+    def run_position_review(self) -> List[str]:
+        """Check open positions against the conditions registered at entry.
+
+        The cheap between-baseline loop: one LLM call per open position rather
+        than the full analyst stack. Closes a position only when a registered
+        invalidation condition has actually fired, and the citation still has
+        to pass ``match_invalidation``, so this loop cannot manufacture grounds
+        for an exit that were never written down.
+
+        Returns a human-readable line per position closed.
+        """
+        from hedge_fund.position_review import review_open_positions
+
+        snapshot = self.portfolio.snapshot()
+        if not snapshot.get("positions") and not snapshot.get("short_positions"):
+            return []
+
+        outcomes = review_open_positions(
+            self.manager._llm,
+            snapshot.get("positions", {}),
+            snapshot.get("short_positions", {}),
+        )
+
+        closed: List[str] = []
+        for outcome in outcomes:
+            if not outcome.should_exit:
+                logger.debug(
+                    "Position review %s: holding — %s", outcome.ticker, outcome.reasoning
+                )
+                continue
+            price = self.portfolio.get_price(outcome.ticker)
+            if price is None:
+                logger.warning(
+                    "Invalidation fired for %s but no price available — holding.",
+                    outcome.ticker,
+                )
+                continue
+            # forced=True bypasses the plan's protection, which is correct
+            # here: the position IS protected, and a fired invalidation
+            # condition is exactly the sanctioned reason to override it.
+            reason = f"invalidation: {outcome.condition}"
+            ok = (
+                self.portfolio.sell(
+                    outcome.ticker, price, forced=True, exit_reason=reason
+                )
+                if outcome.side == "long"
+                else self.portfolio.cover(
+                    outcome.ticker, price, forced=True, exit_reason=reason
+                )
+            )
+            if ok:
+                line = (
+                    f"{'SELL' if outcome.side == 'long' else 'COVER'} "
+                    f"{outcome.ticker} @ ${price:,.4f} — invalidation fired: "
+                    f"{outcome.condition}"
+                )
+                logger.info("POSITION REVIEW EXIT %s", line)
+                self._block_reentry([outcome.ticker])
+                closed.append(line)
+
+        return closed
+
     def _block_reentry(self, tickers: List[str]) -> None:
         """Block buy/short on *tickers* until the monitor cooldown elapses."""
         if not tickers:
@@ -1509,6 +1571,7 @@ class HedgeFundSession:
         trade_date = datetime.now(TZ).strftime("%Y-%m-%d")
         portfolio_snap = self.portfolio.snapshot()
         last_baseline: Optional[datetime] = None
+        last_review: Optional[datetime] = None
 
         with HedgeFundDisplay(tickers, trade_date, portfolio_snap) as display:
             while not sched.is_shutdown_requested():
@@ -1538,6 +1601,20 @@ class HedgeFundSession:
                         triggers = []
                     if triggers:
                         trigger_context = {t.ticker: t.reason for t in triggers}
+
+                    # Between baselines, check open positions against the
+                    # conditions registered at entry. One call per position,
+                    # far cheaper than a full cycle, and the only thing that
+                    # can change the book without new market structure.
+                    if sched.is_position_review_due(last_review, now):
+                        try:
+                            for line in self.run_position_review():
+                                display.add_message("Exit", line)
+                        except Exception as exc:
+                            logger.error(
+                                "Position review failed: %s", exc, exc_info=True
+                            )
+                        last_review = now
 
                 if baseline or trigger_context:
                     trade_date = now.strftime("%Y-%m-%d")

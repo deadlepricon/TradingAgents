@@ -29,6 +29,7 @@ from hedge_fund.config import (
     MARKET_CLOSE_HOUR,
     MARKET_OPEN_HOUR,
     MONITOR_INTERVAL_MINUTES,
+    POSITION_REVIEW_INTERVAL_MINUTES,
 )
 
 logger = logging.getLogger(__name__)
@@ -176,6 +177,23 @@ def is_baseline_due(
         return True
     now = now or now_local()
     return now - last_baseline >= timedelta(minutes=CYCLE_INTERVAL_MINUTES)
+
+
+def is_position_review_due(
+    last_review: Optional[datetime], now: Optional[datetime] = None
+) -> bool:
+    """True when the cheap open-position review should run.
+
+    Runs between baselines so an invalidation condition that fires mid-session
+    is acted on within the hour instead of waiting for the next full cycle.
+    Returns False when the interval is configured to 0 (disabled).
+    """
+    if not POSITION_REVIEW_INTERVAL_MINUTES:
+        return False
+    if last_review is None:
+        return True
+    now = now or now_local()
+    return now - last_review >= timedelta(minutes=POSITION_REVIEW_INTERVAL_MINUTES)
 
 
 def _sleep_until(target: datetime) -> None:

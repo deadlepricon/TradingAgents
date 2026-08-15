@@ -105,9 +105,15 @@ class TestMonitorTicks:
         assert is_baseline_due(None)
 
     def test_baseline_due_after_interval_elapses(self):
+        # Derived from the configured interval so retuning the cadence for a
+        # different holding horizon does not silently break this test.
+        from hedge_fund.config import CYCLE_INTERVAL_MINUTES
+
         now = _dt(2026, 6, 9, 11, 0)
-        assert is_baseline_due(now - timedelta(minutes=61), now=now)
-        assert not is_baseline_due(now - timedelta(minutes=30), now=now)
+        elapsed = timedelta(minutes=CYCLE_INTERVAL_MINUTES + 1)
+        not_yet = timedelta(minutes=CYCLE_INTERVAL_MINUTES - 1)
+        assert is_baseline_due(now - elapsed, now=now)
+        assert not is_baseline_due(now - not_yet, now=now)
 
 
 @pytest.mark.unit

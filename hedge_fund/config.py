@@ -29,8 +29,21 @@ MAX_GROSS_SHORT_PCT = 1.0  # 100%
 MARKET_OPEN_HOUR = 6    # 6 AM
 MARKET_CLOSE_HOUR = 17  # 5 PM (exclusive)
 
-# How often to run a full baseline analysis cycle during the trading window (minutes)
-CYCLE_INTERVAL_MINUTES = 60
+# How often to run a full baseline analysis cycle during the trading window.
+#
+# Sized to the holding horizon. At a 3-10 day hold, re-running the whole
+# multi-agent pipeline hourly mostly re-derives a view that has not changed —
+# the analyst reports on a daily-bar swing setup look much the same at 10am and
+# 11am. Twice a day covers the open and the afternoon; anything genuinely new
+# in between arrives through the monitor as a trigger cycle, which is what it
+# is for.
+CYCLE_INTERVAL_MINUTES = 330  # 5.5h → ~2 baselines per trading window
+
+# How often to review OPEN positions between baselines. This is the cheap loop:
+# one LLM call per open position, checking the invalidation conditions
+# registered at entry rather than re-running the analyst stack. Set to 0 to
+# disable. Positions the fund does not hold are not reviewed.
+POSITION_REVIEW_INTERVAL_MINUTES = 60
 
 # ── Fast intraday monitor (alert-only — it never trades) ──────────────────
 # The monitor ticks every MONITOR_INTERVAL_MINUTES, batch-fetches prices and
