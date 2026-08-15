@@ -2,6 +2,7 @@ from tradingagents.agents.utils.agent_utils import (
     format_opposing_arguments,
     get_brevity_instruction,
     get_instrument_context_from_state,
+    get_ticker_brief_from_state,
     get_language_instruction,
 )
 
@@ -20,6 +21,7 @@ def create_conservative_debator(llm):
         news_report = state["news_report"]
         fundamentals_report = state["fundamentals_report"]
         instrument_context = get_instrument_context_from_state(state)
+        ticker_brief = get_ticker_brief_from_state(state)
 
         trader_decision = state["trader_investment_plan"]
 
@@ -53,7 +55,7 @@ def create_conservative_debator(llm):
 
 {task_line} Draw from the following data sources to build a convincing case for a low-risk approach adjustment to the trader's decision:
 
-{instrument_context}
+{instrument_context}{ticker_brief}
 Market Research Report: {market_research_report}
 Social Media Sentiment Report: {sentiment_report}
 Latest World Affairs Report: {news_report}

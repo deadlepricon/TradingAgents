@@ -4,6 +4,7 @@ from tradingagents.agents.utils.agent_utils import (
     get_analyst_preamble,
     get_analyst_scope_adjective,
     get_instrument_context_from_state,
+    get_ticker_brief_from_state,
     get_balance_sheet,
     get_cashflow,
     get_fundamentals,
@@ -64,7 +65,7 @@ def create_fundamentals_analyst(llm):
                     "system",
                     "{preamble}"
                     " You have access to the following tools: {tool_names}.\n{system_message}"
-                    "For your reference, the current date is {current_date}. {instrument_context}",
+                    "For your reference, the current date is {current_date}. {instrument_context}{ticker_brief}",
                 ),
                 MessagesPlaceholder(variable_name="messages"),
             ]
@@ -91,6 +92,7 @@ def create_fundamentals_analyst(llm):
         prompt = prompt.partial(tool_names=", ".join([tool.name for tool in tools]))
         prompt = prompt.partial(current_date=current_date)
         prompt = prompt.partial(instrument_context=instrument_context)
+        prompt = prompt.partial(ticker_brief=get_ticker_brief_from_state(state))
 
         chain = prompt | (llm if budget_exhausted else llm.bind_tools(tools))
 

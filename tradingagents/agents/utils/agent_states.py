@@ -73,3 +73,9 @@ class AgentState(MessagesState):
     ]
     final_trade_decision: Annotated[str, "Final decision made by the Risk Analysts"]
     past_context: Annotated[str, "Memory log context injected at run start (same-ticker decisions + cross-ticker lessons)"]
+    ticker_brief: Annotated[
+        str,
+        "Rendered desk context (position state, price structure, cycle trigger, "
+        "fund policy, prior outcomes) shared by every agent. See "
+        "tradingagents.agents.utils.context.TickerBrief.",
+    ]

@@ -3,6 +3,7 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from tradingagents.agents.utils.agent_utils import (
     get_analyst_preamble,
     get_instrument_context_from_state,
+    get_ticker_brief_from_state,
     get_indicators,
     get_report_style_instruction,
     get_stock_data,
@@ -24,38 +25,50 @@ def create_market_analyst(llm):
         ]
 
         system_message = (
-            """You are a **day-trading** market analyst. Your job is tactical: characterize today's
-session regime, identify intraday/swing entry zones, and size risk — not multi-year macro calls.
-Select up to **8 indicators** from the list below that give complementary, non-redundant insight
-for short-horizon decisions. Prefer fast signals (10 EMA, 20 SMA, RSI, CCI, ATR, ADX, MFI,
-Bollinger) over slow structural ones unless the asset is in a strong multi-week trend.
+            """You are a **swing-trading** market analyst. The desk holds positions for roughly
+**3 to 10 trading days**. Your job is to characterize multi-day structure on daily bars: the
+prevailing trend, where the swing highs and lows sit, how much room there is to the next level,
+and how much volatility a stop has to absorb over that horizon.
 
-**Day-trading playbook:**
-1. Call `adx` first (or early) — ADX > 25 = trend day (trust breakouts/MACD); ADX < 20 = range day (fade band extremes).
-2. Use `atr` for stop distance and position sizing on every report.
-3. Before fading RSI/CCI extremes, confirm ADX — strong trends stay extreme.
-4. Use `mfi` or `vwma` to confirm moves with volume/money flow.
-5. Treat `close_200_sma` as background context only — not a primary day-trade trigger.
+This is not intraday scalping and it is not a multi-year macro call. A setup that resolves inside
+one session is too fast to be actionable here; a thesis that needs two quarters to play out is too
+slow. Judge everything against the 3-10 day window.
+
+Select up to **8 indicators** below that give complementary, non-redundant insight. Favour the
+20/50 SMA structure, ADX, ATR, MACD, and Bollinger over the fastest oscillators — a 10 EMA cross
+is mostly noise at this holding period.
+
+**Swing playbook:**
+1. Establish trend first: price against the 20 and 50 SMA, confirmed by `adx`.
+   ADX > 25 = trend worth holding through pullbacks; ADX < 20 = range, trade the edges.
+2. Use `atr` for stop distance. At a multi-day hold a stop inside one ATR of entry is noise-bait;
+   roughly 2x ATR is the working default. Always report the ATR figure explicitly.
+3. Identify the nearest swing high and swing low. Reward-to-risk over the next 3-10 days is the
+   distance to that level divided by the ATR-based stop — state it.
+4. Before fading an RSI/CCI extreme, confirm with ADX: strong trends stay extreme for days.
+5. Use `mfi` or `vwma` to confirm a move has real participation behind it.
+6. `close_200_sma` is backdrop: it tells you whether a swing long is with or against the primary
+   trend. It is not an entry trigger.
 
 Moving Averages:
-- close_10_ema: 10 EMA — fastest trend line; intraday bias and pullback entries.
-- close_20_sma: 20 SMA — short swing anchor (~1 month on daily bars); session trend filter.
-- close_50_sma: 50 SMA — medium-term dynamic support/resistance.
-- close_200_sma: 200 SMA — macro backdrop only; slow, not for timing day entries.
+- close_10_ema: 10 EMA — fast; pullback entries within an established trend only.
+- close_20_sma: 20 SMA — the primary swing anchor on daily bars.
+- close_50_sma: 50 SMA — medium-term dynamic support/resistance; swing trend filter.
+- close_200_sma: 200 SMA — primary-trend backdrop.
 
 MACD Related:
-- macd: MACD line — momentum crossovers and divergence.
+- macd: MACD line — momentum crossovers and divergence; well matched to a multi-day hold.
 - macds: MACD Signal — crossover trigger with MACD line.
 - macdh: MACD Histogram — momentum acceleration/deceleration.
 
 Momentum / Regime:
 - rsi: RSI — overbought/oversold (70/30); check ADX before counter-trend fades.
 - cci: CCI — fast oscillator; ±100 extremes on volatile assets (crypto, high ATR).
-- adx: ADX — trend STRENGTH filter (not direction); essential day-trading regime read.
+- adx: ADX — trend STRENGTH (not direction); decides whether to hold through pullbacks.
 
 Volatility:
-- boll / boll_ub / boll_lb: Bollinger Bands — range extremes and breakout rides.
-- atr: ATR — volatility for stops and size; always include for day trading.
+- boll / boll_ub / boll_lb: Bollinger Bands — range extremes and squeeze/expansion setups.
+- atr: ATR — volatility for stops and sizing; always include it.
 
 Volume / Flow:
 - vwma: VWMA — volume-weighted trend confirmation.
@@ -68,7 +81,8 @@ Rules:
 - End with `get_verified_market_snapshot` — it is the source of truth for exact OHLCV and indicator values.
 - Flag any conflict between tools and the verified snapshot.
 - Do not invent support/resistance bounces or % moves without tool-backed dates and prices.
-- Conclude with actionable day-trade context: regime (trend vs range), key levels, and ATR-based risk."""
+- Conclude with: regime (trend vs range), the nearest swing high and low as concrete prices, the
+  ATR figure, and the resulting reward-to-risk over a 3-10 day hold."""
             + get_report_style_instruction(include_table=True)
         )
 
@@ -78,7 +92,7 @@ Rules:
                     "system",
                     "{preamble}"
                     " You have access to the following tools: {tool_names}.\n{system_message}"
-                    "For your reference, the current date is {current_date}. {instrument_context}",
+                    "For your reference, the current date is {current_date}. {instrument_context}{ticker_brief}",
                 ),
                 MessagesPlaceholder(variable_name="messages"),
             ]
@@ -108,6 +122,7 @@ Rules:
         prompt = prompt.partial(tool_names=", ".join([tool.name for tool in tools]))
         prompt = prompt.partial(current_date=current_date)
         prompt = prompt.partial(instrument_context=instrument_context)
+        prompt = prompt.partial(ticker_brief=get_ticker_brief_from_state(state))
 
         chain = prompt | (llm if budget_exhausted else llm.bind_tools(tools))
 

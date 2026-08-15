@@ -33,6 +33,7 @@ from tradingagents.agents.schemas import SentimentReport, render_sentiment_repor
 from tradingagents.agents.utils.agent_utils import (
     get_analyst_preamble,
     get_instrument_context_from_state,
+    get_ticker_brief_from_state,
     get_language_instruction,
 )
 from tradingagents.agents.utils.structured import (
@@ -92,7 +93,7 @@ def create_sentiment_analyst(llm):
                     "system",
                     "{preamble}"
                     "\n{system_message}\n"
-                    "For your reference, the current date is {current_date}. {instrument_context}",
+                    "For your reference, the current date is {current_date}. {instrument_context}{ticker_brief}",
                 ),
                 MessagesPlaceholder(variable_name="messages"),
             ]
@@ -102,6 +103,7 @@ def create_sentiment_analyst(llm):
         prompt = prompt.partial(system_message=system_message)
         prompt = prompt.partial(current_date=end_date)
         prompt = prompt.partial(instrument_context=instrument_context)
+        prompt = prompt.partial(ticker_brief=get_ticker_brief_from_state(state))
 
         # Format the template into a concrete message list so the structured
         # and free-text paths receive the same input. No bind_tools — the

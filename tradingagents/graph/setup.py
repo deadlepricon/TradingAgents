@@ -68,6 +68,7 @@ class GraphSetup:
                 "asset_type": state.get("asset_type", "stock"),
                 "instrument_context": state.get("instrument_context", ""),
                 "past_context": state.get("past_context", ""),
+                "ticker_brief": state.get("ticker_brief", ""),
                 # Reports from earlier waves (if any) — e.g. the sentiment
                 # analyst opportunistically cites the market report when it
                 # is already available.

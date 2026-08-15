@@ -1,6 +1,7 @@
 from tradingagents.agents.utils.agent_utils import (
     get_brevity_instruction,
     get_instrument_context_from_state,
+    get_ticker_brief_from_state,
     get_language_instruction,
 )
 
@@ -17,6 +18,7 @@ def create_bear_researcher(llm):
         news_report = state["news_report"]
         fundamentals_report = state["fundamentals_report"]
         instrument_context = get_instrument_context_from_state(state)
+        ticker_brief = get_ticker_brief_from_state(state)
         asset_type = state.get("asset_type", "stock")
         target_label = "stock" if asset_type == "stock" else "asset"
         fundamentals_label = (
@@ -70,7 +72,7 @@ Key points to focus on:
 
 Resources available:
 
-{instrument_context}
+{instrument_context}{ticker_brief}
 Market research report: {market_research_report}
 Social media sentiment report: {sentiment_report}
 Latest world affairs news: {news_report}

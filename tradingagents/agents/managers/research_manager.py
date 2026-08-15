@@ -6,6 +6,7 @@ from tradingagents.agents.schemas import ResearchPlan, render_research_plan
 from tradingagents.agents.utils.agent_utils import (
     get_brevity_instruction,
     get_instrument_context_from_state,
+    get_ticker_brief_from_state,
     get_language_instruction,
 )
 from tradingagents.agents.utils.structured import (
@@ -19,13 +20,14 @@ def create_research_manager(llm):
 
     def research_manager_node(state) -> dict:
         instrument_context = get_instrument_context_from_state(state)
+        ticker_brief = get_ticker_brief_from_state(state)
         history = state["investment_debate_state"].get("history", "")
 
         investment_debate_state = state["investment_debate_state"]
 
         prompt = f"""As the Research Manager and debate facilitator, your role is to critically evaluate this round of debate and deliver a clear, actionable investment plan for the trader.
 
-{instrument_context}
+{instrument_context}{ticker_brief}
 
 ---
 

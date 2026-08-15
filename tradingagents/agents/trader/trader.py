@@ -11,6 +11,7 @@ from tradingagents.agents.utils.agent_utils import (
     get_brevity_instruction,
     get_instrument_context_from_state,
     get_language_instruction,
+    get_ticker_brief_from_state,
 )
 from tradingagents.agents.utils.structured import (
     bind_structured,
@@ -47,13 +48,16 @@ def create_trader(llm):
                     "sell, or hold, and anchor every number you quote in the analysts' "
                     "reports below.\n\n"
                     "Rules for price levels:\n"
-                    "- Derive entry_price and stop_loss from the price structure and ATR "
-                    "in the market report. Do not invent levels that appear in no report.\n"
+                    "- Derive entry_price and stop_loss from the verified price "
+                    "structure in the desk context, which is computed from OHLCV "
+                    "data. Where the market report disagrees with it, the computed "
+                    "figures win.\n"
                     "- Size the stop against ATR, not a round percentage: a stop inside "
-                    "one ATR of entry will be taken out by ordinary noise.\n"
-                    "- If the market report gives you no usable price or volatility "
-                    "figure, leave entry_price and stop_loss null rather than guessing. "
-                    "Downstream defaults are safer than a fabricated level."
+                    "one ATR of entry will be taken out by ordinary noise well before "
+                    "a multi-day thesis has had time to play out.\n"
+                    "- If no usable price or volatility figure is available, leave "
+                    "entry_price and stop_loss null rather than guessing. Downstream "
+                    "defaults are safer than a fabricated level."
                     + get_brevity_instruction()
                     + get_language_instruction()
                 ),
@@ -62,7 +66,8 @@ def create_trader(llm):
                 "role": "user",
                 "content": (
                     f"Here is the full analyst package for {company_name}. "
-                    f"{instrument_context}\n\n"
+                    f"{instrument_context}"
+                    f"{get_ticker_brief_from_state(state)}\n\n"
                     f"## Market / technical report (price structure, ATR, key levels)\n"
                     f"{market_report or '(unavailable)'}\n\n"
                     f"## Sentiment report\n{sentiment_report or '(unavailable)'}\n\n"

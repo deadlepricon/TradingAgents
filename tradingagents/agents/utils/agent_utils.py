@@ -282,6 +282,19 @@ def get_instrument_context_from_state(state: Mapping[str, Any]) -> str:
     )
 
 
+def get_ticker_brief_from_state(state: Mapping[str, Any]) -> str:
+    """Return the rendered desk-context block, or an empty string.
+
+    Every agent injects this. Returning "" for runs built without a brief
+    (CLI, tests, bare programmatic states) means those prompts render exactly
+    as they did before rather than carrying an empty header.
+    """
+    brief = state.get("ticker_brief")
+    if isinstance(brief, str) and brief.strip():
+        return "\n\n" + brief.strip() + "\n"
+    return ""
+
+
 def create_msg_delete():
     def delete_messages(state):
         """Clear messages and add a context-anchored placeholder.

@@ -51,6 +51,15 @@ MONITOR_TRIGGER_COOLDOWN_MINUTES = 30
 # How many per-ticker agent graphs may run concurrently within one cycle
 TICKER_CONCURRENCY = 4
 
+# ── Strategy horizon ──────────────────────────────────────────────────────
+# The desk trades swing, not intraday and not position. Every agent is told
+# this so stops, targets, and catalysts are sized to the same window instead
+# of the market analyst reasoning in hours while the researchers reason in
+# quarters. Also drives the ATR stop multiple: at a multi-day hold a stop
+# inside one ATR is taken out by ordinary noise.
+HOLDING_HORIZON = "3-10 trading days (swing)"
+SWING_STOP_ATR_MULTIPLE = 2.0
+
 # Default stop-loss / take-profit when agents omit explicit price levels.
 # Long: stop below entry, TP above.  Short: stop above entry, TP below.
 DEFAULT_LONG_STOP_LOSS_PCT = 5.0

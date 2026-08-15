@@ -57,7 +57,7 @@ class TestRunCycleSubset:
 
         analysed = []
 
-        def fake_gather(ta, tickers, trade_date, stats_handler=None, display=None):
+        def fake_gather(ta, tickers, trade_date, **kwargs):
             from hedge_fund.session import SignalResult
 
             analysed.extend(tickers)
@@ -86,7 +86,7 @@ class TestRunCycleSubset:
 
         analysed = []
 
-        def fake_gather(ta, tickers, trade_date, stats_handler=None, display=None):
+        def fake_gather(ta, tickers, trade_date, **kwargs):
             from hedge_fund.session import SignalResult
 
             analysed.extend(tickers)
@@ -107,7 +107,7 @@ class TestRunCycleSubset:
     def test_cycle_records_monitor_baseline(self):
         session = make_session(["NVDA"])
 
-        def fake_gather(ta, tickers, trade_date, stats_handler=None, display=None):
+        def fake_gather(ta, tickers, trade_date, **kwargs):
             from hedge_fund.session import SignalResult
 
             return [
@@ -166,7 +166,7 @@ class TestForcedExitCycleAccounting:
         session._persist_cycle = lambda result: None
         session._get_graph = lambda: (MagicMock(), MagicMock())
 
-        def fake_gather(ta, tickers, trade_date, stats_handler=None, display=None):
+        def fake_gather(ta, tickers, trade_date, **kwargs):
             from hedge_fund.session import SignalResult
 
             return [
@@ -235,7 +235,7 @@ class TestForcedExitCycleAccounting:
         session._persist_cycle = lambda result: None
         session._get_graph = lambda: (MagicMock(), MagicMock())
 
-        def fake_gather(ta, tickers, trade_date, stats_handler=None, display=None):
+        def fake_gather(ta, tickers, trade_date, **kwargs):
             from hedge_fund.session import SignalResult
 
             return [

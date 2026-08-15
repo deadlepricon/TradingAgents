@@ -30,10 +30,20 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.graph.trading_graph import TradingAgentsGraph
 
+from tradingagents.agents.utils.context import (
+    FundPolicy,
+    MarketSnapshot,
+    PositionState,
+    TickerBrief,
+)
+
 from hedge_fund.config import (
     CYCLES_PATH,
     HF_HOME,
+    HOLDING_HORIZON,
+    MAX_POSITION_PCT,
     MONITOR_TRIGGER_COOLDOWN_MINUTES,
+    SWING_STOP_ATR_MULTIPLE,
     TICKER_CONCURRENCY,
     TRADINGAGENTS_CONFIG_OVERRIDES,
 )
@@ -555,7 +565,13 @@ class HedgeFundSession:
             )
 
         signal_results = self._gather_signals(
-            ta, tickers, trade_date, stats_handler=stats_handler, display=display
+            ta, tickers, trade_date, stats_handler=stats_handler, display=display,
+            brief_ctx={
+                "snapshot": sizing_snapshot,
+                "current_prices": current_prices,
+                "trigger_context": trigger_context,
+                "forced_exits": forced_exits,
+            },
         )
 
         display.set_phase("Calling Hedge Fund Manager LLM…")
@@ -631,7 +647,13 @@ class HedgeFundSession:
         """Cycle using plain graph invocation + logging (no UI)."""
         ta, stats_handler = self._get_graph()
         signal_results = self._gather_signals(
-            ta, tickers, trade_date, stats_handler=stats_handler
+            ta, tickers, trade_date, stats_handler=stats_handler,
+            brief_ctx={
+                "snapshot": sizing_snapshot,
+                "current_prices": current_prices,
+                "trigger_context": trigger_context,
+                "forced_exits": forced_exits,
+            },
         )
 
         signals_dict = {
@@ -689,6 +711,7 @@ class HedgeFundSession:
         trade_date: str,
         stats_handler: Any = None,
         display: Optional["HedgeFundDisplay"] = None,
+        brief_ctx: Optional[dict] = None,
     ) -> List[SignalResult]:
         """Analyse *tickers* and return one SignalResult per ticker, in order.
 
@@ -730,11 +753,13 @@ class HedgeFundSession:
                 if stream:
                     display.set_ticker_analyzing(ticker)
                     final_state, rating = self._run_ticker_streamed(
-                        ta, ticker, trade_date, asset_type, display, stats_handler
+                        ta, ticker, trade_date, asset_type, display, stats_handler,
+                        brief_ctx=brief_ctx,
                     )
                 else:
                     final_state, rating = self._analyze_ticker(
-                        ta, ticker, trade_date, asset_type, stats_handler
+                        ta, ticker, trade_date, asset_type, stats_handler,
+                        brief_ctx=brief_ctx,
                     )
                 logger.info("  %s → %s", ticker, rating)
                 if display:
@@ -774,6 +799,7 @@ class HedgeFundSession:
         trade_date: str,
         asset_type: str,
         stats_handler: Any = None,
+        brief_ctx: Optional[dict] = None,
     ) -> Tuple[dict, str]:
         """Run one ticker's graph without mutating shared TradingAgentsGraph state.
 
@@ -793,6 +819,9 @@ class HedgeFundSession:
             asset_type=asset_type,
             past_context=past_context,
             instrument_context=instrument_context,
+            ticker_brief=self._brief_for(
+                ticker, trade_date, past_context, instrument_context, brief_ctx
+            ),
         )
         args = ta.propagator.get_graph_args(
             callbacks=[stats_handler] if stats_handler else None
@@ -808,6 +837,186 @@ class HedgeFundSession:
             )
         rating = ta.process_signal(final_state["final_trade_decision"])
         return final_state, rating
+
+    # ------------------------------------------------------------------
+    # Desk context
+    # ------------------------------------------------------------------
+
+    def _brief_for(
+        self,
+        ticker: str,
+        trade_date: str,
+        past_context: str,
+        instrument_context: str,
+        brief_ctx: Optional[dict],
+    ) -> str:
+        """Build the desk-context block, tolerating a missing cycle bundle.
+
+        Runs without ``brief_ctx`` (direct programmatic calls, tests) by
+        falling back to a live portfolio snapshot, so the graph still sees
+        position state even outside a full cycle.
+        """
+        ctx = brief_ctx or {}
+        prices = ctx.get("current_prices") or {}
+        snapshot = ctx.get("snapshot")
+        if snapshot is None:
+            try:
+                snapshot = self.portfolio.snapshot(prices=prices)
+            except Exception as exc:  # noqa: BLE001 — context is best-effort
+                logger.debug("Could not snapshot portfolio for brief: %s", exc)
+                return ""
+        try:
+            return self._build_ticker_brief(
+                ticker=ticker,
+                trade_date=trade_date,
+                past_context=past_context,
+                instrument_context=instrument_context,
+                snapshot=snapshot,
+                current_prices=prices,
+                trigger_context=ctx.get("trigger_context"),
+                forced_exits=ctx.get("forced_exits"),
+            )
+        except Exception as exc:  # noqa: BLE001 — never fail a cycle over context
+            logger.warning("Could not build ticker brief for %s: %s", ticker, exc)
+            return ""
+
+    def _build_ticker_brief(
+        self,
+        ticker: str,
+        trade_date: str,
+        past_context: str,
+        instrument_context: str,
+        snapshot: dict,
+        current_prices: Dict[str, float],
+        trigger_context: Optional[Dict[str, str]] = None,
+        forced_exits: Optional[List[ForcedExit]] = None,
+    ) -> str:
+        """Assemble everything the desk knows about *ticker* into one block.
+
+        This is the crossing point where portfolio reality finally reaches the
+        agent graph. Before it existed the graph could not see what the fund
+        held, why the cycle fired, or that a stop had just tripped, so the
+        portfolio manager could rate a maxed-out position "Buy" and an agent
+        could propose re-entering a ticker it was stopped out of minutes ago.
+
+        Fails open: any part that cannot be built is simply omitted, because a
+        missing context section is far better than a failed cycle.
+        """
+        position = self._position_state(ticker, snapshot, current_prices)
+
+        market = None
+        try:
+            from tradingagents.dataflows.market_data_validator import (
+                compute_market_snapshot,
+            )
+
+            market = MarketSnapshot.from_dict(
+                compute_market_snapshot(
+                    ticker, trade_date, stop_atr_multiple=SWING_STOP_ATR_MULTIPLE
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 — context is best-effort
+            logger.debug("No verified price structure for %s: %s", ticker, exc)
+
+        total = snapshot.get("total_value") or 0.0
+        cash = snapshot.get("cash") or 0.0
+        gross = (
+            sum(
+                p.get("market_value") or 0.0
+                for p in snapshot.get("positions", {}).values()
+            )
+            + (snapshot.get("total_short_liability") or 0.0)
+        )
+        policy = FundPolicy(
+            holding_horizon=HOLDING_HORIZON,
+            max_position_pct=MAX_POSITION_PCT * 100,
+            cash_pct=(cash / total * 100) if total > 0 else None,
+            gross_exposure_pct=(gross / total * 100) if total > 0 else None,
+            open_position_count=(
+                len(snapshot.get("positions", {}))
+                + len(snapshot.get("short_positions", {}))
+            ),
+        )
+
+        exits = [
+            f"{e.action.upper()} at ${e.price:,.4f} — {e.reason.replace('_', ' ')}"
+            for e in (forced_exits or [])
+            if e.ticker == ticker
+        ]
+
+        return TickerBrief(
+            ticker=ticker,
+            trade_date=trade_date,
+            instrument_context=instrument_context,
+            cycle_reason=(trigger_context or {}).get(
+                ticker, "Scheduled baseline cycle — no specific trigger."
+            ),
+            snapshot=market,
+            position=position,
+            policy=policy,
+            recent_exits=exits,
+            past_context=past_context,
+        ).render()
+
+    @staticmethod
+    def _position_state(
+        ticker: str,
+        snapshot: dict,
+        current_prices: Dict[str, float],
+    ) -> Optional[PositionState]:
+        """Describe the open position in *ticker*, long or short, or None."""
+        total = snapshot.get("total_value") or 0.0
+
+        def _days_held(entry_date: Optional[str]) -> Optional[int]:
+            if not entry_date:
+                return None
+            try:
+                entry = datetime.fromisoformat(str(entry_date).replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            if entry.tzinfo is None:
+                entry = entry.replace(tzinfo=timezone.utc)
+            return max(0, (datetime.now(timezone.utc) - entry).days)
+
+        long_pos = snapshot.get("positions", {}).get(ticker)
+        if long_pos:
+            plan = long_pos.get("plan") or {}
+            mv = long_pos.get("market_value") or 0.0
+            return PositionState(
+                side="long",
+                shares=long_pos["shares"],
+                entry_price=long_pos["avg_cost"],
+                current_price=long_pos.get("current_price")
+                or current_prices.get(ticker),
+                unrealized_pct=long_pos.get("unrealized_pct"),
+                pct_of_portfolio=(mv / total * 100) if total > 0 else None,
+                stop_loss=plan.get("stop_loss"),
+                take_profit=plan.get("take_profit"),
+                days_held=_days_held(long_pos.get("entry_date")),
+                entry_reason=plan.get("entry_reason", ""),
+                rating_at_entry=plan.get("rating_at_entry", ""),
+            )
+
+        short_pos = snapshot.get("short_positions", {}).get(ticker)
+        if short_pos:
+            plan = short_pos.get("plan") or {}
+            liability = short_pos.get("liability") or 0.0
+            return PositionState(
+                side="short",
+                shares=short_pos["shares"],
+                entry_price=short_pos["entry_price"],
+                current_price=short_pos.get("current_price")
+                or current_prices.get(ticker),
+                unrealized_pct=short_pos.get("unrealized_pct"),
+                pct_of_portfolio=(liability / total * 100) if total > 0 else None,
+                stop_loss=plan.get("stop_loss"),
+                take_profit=plan.get("take_profit"),
+                days_held=_days_held(short_pos.get("entry_date")),
+                entry_reason=plan.get("entry_reason", ""),
+                rating_at_entry=plan.get("rating_at_entry", ""),
+            )
+
+        return None
 
     def _block_reentry(self, tickers: List[str]) -> None:
         """Block buy/short on *tickers* until the monitor cooldown elapses."""
@@ -896,6 +1105,7 @@ class HedgeFundSession:
         asset_type: str,
         display: "HedgeFundDisplay",
         stats_handler: Any,
+        brief_ctx: Optional[dict] = None,
     ) -> Tuple[dict, str]:
         """Stream one ticker's LangGraph run and feed updates to the display.
 
@@ -916,6 +1126,9 @@ class HedgeFundSession:
             asset_type=asset_type,
             past_context=past_context,
             instrument_context=instrument_context,
+            ticker_brief=self._brief_for(
+                ticker, trade_date, past_context, instrument_context, brief_ctx
+            ),
         )
         args = ta.propagator.get_graph_args(callbacks=[stats_handler])
 

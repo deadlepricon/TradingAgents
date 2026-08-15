@@ -22,6 +22,7 @@ class Propagator:
         asset_type: str = "stock",
         past_context: str = "",
         instrument_context: str = "",
+        ticker_brief: str = "",
     ) -> Dict[str, Any]:
         """Create the initial state for the agent graph.
 
@@ -30,6 +31,12 @@ class Propagator:
         ``TradingAgentsGraph.resolve_instrument_context``). When empty, agents
         fall back to ticker-only context via
         ``get_instrument_context_from_state``.
+
+        ``ticker_brief`` is the rendered desk context — position state, verified
+        price structure, why this cycle fired, fund policy, and prior outcomes
+        (see :class:`tradingagents.agents.utils.context.TickerBrief`). Callers
+        that have no portfolio to describe, such as the CLI, leave it empty and
+        every agent simply sees no desk-context block.
         """
         return {
             "messages": [("human", company_name)],
@@ -38,6 +45,7 @@ class Propagator:
             "instrument_context": instrument_context,
             "trade_date": str(trade_date),
             "past_context": past_context,
+            "ticker_brief": ticker_brief,
             "investment_debate_state": InvestDebateState(
                 {
                     "bull_history": "",

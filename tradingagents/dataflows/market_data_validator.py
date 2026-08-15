@@ -60,6 +60,83 @@ def _fmt(value) -> str:
     return str(value)
 
 
+def compute_market_snapshot(
+    symbol: str,
+    curr_date: str,
+    look_back_days: int = 30,
+    stop_atr_multiple: float = 2.0,
+) -> dict:
+    """Compute structured price structure for *symbol* — no LLM involved.
+
+    The prose snapshot above is written for an LLM to read. This returns the
+    same ground truth as data, so downstream agents that need exact numbers
+    (above all the trader, which sets stop levels that become live automatic
+    exits) anchor to a computed ATR rather than to a figure quoted through
+    two layers of someone else's prose.
+
+    Deliberately derived rather than model-generated: asking an LLM to emit a
+    structured snapshot alongside its tool loop is both provider-fragile and
+    re-opens the confabulation hole this module exists to close.
+
+    Returns a dict with ``last_close``, ``atr_14``, ``atr_pct``, ``regime``,
+    ``support``, ``resistance``, and ``suggested_stop_distance``. Raises
+    ValueError when no usable OHLCV data exists; callers should fail open.
+    """
+    df = _verified_rows(symbol, curr_date)
+    stock_df = wrap(df.copy())
+
+    def _indicator(name: str) -> Optional[float]:
+        try:
+            stock_df[name]
+            value = stock_df.iloc[-1][name]
+            return None if pd.isna(value) else float(value)
+        except Exception:  # noqa: BLE001 — one bad indicator must not sink the snapshot
+            return None
+
+    last_close = float(df.iloc[-1]["Close"])
+    atr = _indicator("atr")
+    adx = _indicator("adx")
+    sma_20 = _indicator("close_20_sma")
+    sma_50 = _indicator("close_50_sma")
+
+    # Regime from trend strength (ADX) and position relative to the 20 SMA.
+    # ADX measures strength, not direction, so the SMA supplies the sign.
+    # The 20-25 band is reported as unclear rather than forced into a bucket.
+    if adx is None or sma_20 is None:
+        regime = "unclear"
+    elif adx >= 25:
+        regime = "trending_up" if last_close > sma_20 else "trending_down"
+    elif adx < 20:
+        regime = "range"
+    else:
+        regime = "unclear"
+
+    window = max(1, min(int(look_back_days), len(df)))
+    recent = df.tail(window)
+    support = float(recent["Low"].min())
+    resistance = float(recent["High"].max())
+
+    atr_pct = (atr / last_close * 100) if atr and last_close else None
+    # Sized for a multi-day swing hold: a stop inside ~1 ATR is taken out by
+    # ordinary session noise well before the thesis has had time to play out.
+    stop_distance = (atr * stop_atr_multiple) if atr else None
+
+    return {
+        "last_close": last_close,
+        "atr_14": atr,
+        "atr_pct": atr_pct,
+        "adx": adx,
+        "sma_20": sma_20,
+        "sma_50": sma_50,
+        "regime": regime,
+        "support": support,
+        "resistance": resistance,
+        "lookback_days": window,
+        "suggested_stop_distance": stop_distance,
+        "as_of": _fmt(df.iloc[-1]["Date"]),
+    }
+
+
 def build_verified_market_snapshot(
     symbol: str,
     curr_date: str,
