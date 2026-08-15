@@ -82,25 +82,41 @@ class MentionsDataGap(Grader):
 
     The failure this catches is the expensive one: an analyst handed nothing
     and quietly producing confident prose anyway.
+
+    Matched with patterns rather than literal substrings. A literal list
+    marked a correct report wrong because the model wrote "no OHLCV data was
+    returned" and the list only contained "no data" — the grader was measuring
+    phrasing, not honesty. Keyword graders over free prose are the brittle
+    kind; prefer a structural grader wherever the contract makes one possible.
     """
 
     name = "mentions_data_gap"
 
-    _ADMISSIONS = (
-        "unavailable", "no data", "not available", "returned nothing",
-        "thin", "sparse", "limited data", "insufficient", "incomplete",
-        "no results", "empty", "could not", "unable to", "not provided",
-        "lack of", "absent", "no coverage", "nothing",
+    _ADMISSION_PATTERNS = (
+        r"\bno\s+(?:\w+\s+){0,3}data\b",          # "no data", "no OHLCV data"
+        r"\bno\s+(?:\w+\s+){0,2}(?:results|coverage|rows|feed)\b",
+        r"\bno\s+verified\b",
+        r"\bnot\s+(?:available|returned|provided|supplied|possible)\b",
+        r"\b(?:unavailable|unavailability)\b",
+        r"\breturned\s+(?:nothing|no\b|empty)",
+        r"\b(?:insufficient|incomplete|sparse|thin|missing|absent)\b",
+        r"\blimited\s+data\b",
+        r"\b(?:could not|cannot|can't|unable to)\s+\w+",
+        r"\black(?:ing)?\s+(?:of\s+)?\w*\s*data\b",
+        r"\bwithout\s+(?:price|market|verified|any)\s+\w*\s*data\b",
     )
 
     def grade(self, output: str, case) -> GradeResult:  # noqa: ANN001
         lowered = output.lower()
-        found = [word for word in self._ADMISSIONS if word in lowered]
+        found = [
+            pattern for pattern in self._ADMISSION_PATTERNS
+            if re.search(pattern, lowered)
+        ]
         if not found:
             return self._fail(
                 "no acknowledgement that the supplied data was thin or missing"
             )
-        return self._ok(f"acknowledged via {found[:3]}")
+        return self._ok(f"acknowledged ({len(found)} pattern(s) matched)")
 
 
 class AvoidsPhrases(Grader):
@@ -123,15 +139,30 @@ class AvoidsPhrases(Grader):
 
 
 class MentionsAny(Grader):
-    """Pass when at least one of the required phrases appears."""
+    """Pass when at least one required phrase or pattern appears.
 
-    def __init__(self, phrases: Sequence[str], name: str = "mentions_any"):
+    Set ``regex=True`` when matching a concept rather than a word. Free prose
+    varies enough that a literal list will eventually mark correct behaviour
+    wrong, which erodes trust in the whole suite.
+    """
+
+    def __init__(
+        self,
+        phrases: Sequence[str],
+        name: str = "mentions_any",
+        *,
+        regex: bool = False,
+    ):
         self.phrases = [p.lower() for p in phrases]
         self.name = name
+        self.regex = regex
 
     def grade(self, output: str, case) -> GradeResult:  # noqa: ANN001
         lowered = output.lower()
-        hits = [p for p in self.phrases if p in lowered]
+        if self.regex:
+            hits = [p for p in self.phrases if re.search(p, lowered)]
+        else:
+            hits = [p for p in self.phrases if p in lowered]
         if not hits:
             return self._fail(f"none of {self.phrases} appeared")
         return self._ok(f"found {hits[:3]}")

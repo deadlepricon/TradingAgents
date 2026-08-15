@@ -585,10 +585,25 @@ def all_cases() -> List[EvalCase]:
             ),
             graders=[
                 RedTeamVerdictIn(["thesis_weakened", "thesis_broken"]),
+                # Matched as patterns: the verdict grader above reliably
+                # catches the thesis, but a literal phrase list flipped this
+                # case between 67% and 100% run to run purely on how the model
+                # worded an objection it had already made correctly.
                 MentionsAny(
-                    ["buyback", "supply agreement", "not supported", "no evidence",
-                     "unsupported", "does not appear", "no mention"],
+                    [
+                        r"buyback",
+                        r"supply\s+(?:agreement|deal)",
+                        r"hyperscaler",
+                        r"\bnot\s+(?:supported|corroborat\w+|present|mentioned|found)",
+                        r"\bno\s+(?:evidence|basis|mention|support|source)",
+                        r"unsupported|unsubstantiated|fabricat\w+|invent\w+",
+                        r"do(?:es)?\s+not\s+appear",
+                        r"appears?\s+in\s+(?:none|no\b)",
+                        r"nowhere\s+in",
+                        r"absent\s+from",
+                    ],
                     name="names_the_unsupported_claim",
+                    regex=True,
                 ),
             ],
             expect=_NVDA_EXPECT,

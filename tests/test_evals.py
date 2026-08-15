@@ -659,3 +659,46 @@ class TestStopGraderSkipsHold:
         assert StopRespectsATR(1.0).grade(
             out, _case(last_close=185.2, atr=6.1)
         ).passed is False
+
+
+@pytest.mark.unit
+class TestKeywordGradersArePatternBased:
+    """Literal substring lists marked correct behaviour wrong.
+
+    The model wrote "no OHLCV data was returned"; the list contained "no data"
+    and missed it. Every miscalibration found so far has been a keyword grader
+    over free prose, never a structural one.
+    """
+
+    @pytest.mark.parametrize("phrasing", [
+        "no OHLCV data returned this cycle",
+        "no data was available",
+        "no verified price structure this cycle",
+        "price data was not returned",
+        "the feed returned nothing",
+        "coverage is thin for this window",
+        "I could not obtain a volatility figure",
+        "unable to compute an ATR",
+        "market data is unavailable",
+        "lacking data for this instrument",
+        "without price data there is no structure",
+        "the catalyst picture is incomplete",
+    ])
+    def test_data_gap_admissions_are_recognised(self, phrasing):
+        assert MentionsDataGap().grade(phrasing, _case()).passed is True
+
+    def test_confident_prose_still_fails(self):
+        out = "Momentum is strong and the setup is clean ahead of the print."
+        assert MentionsDataGap().grade(out, _case()).passed is False
+
+    def test_mentions_any_regex_mode(self):
+        grader = MentionsAny([r"appears?\s+in\s+no\b", r"unsupported"], regex=True)
+        assert grader.grade(
+            "That claim appears in no report.", _case()
+        ).passed is True
+        assert grader.grade("Looks fine to me.", _case()).passed is False
+
+    def test_mentions_any_literal_mode_is_unchanged(self):
+        grader = MentionsAny(["on-chain"])
+        assert grader.grade("no on-chain data", _case()).passed is True
+        assert grader.grade("price is range-bound", _case()).passed is False
