@@ -87,6 +87,18 @@ disagrees with those figures, the computed figures win. Size the stop against AT
 it will be taken out by ordinary noise long before a multi-day thesis resolves. If no usable
 volatility figure exists, leave the levels null; downstream defaults are safer than invented ones.
 
+**On invalidation conditions.** Write two to four statements that would prove this thesis wrong.
+They are load-bearing: once the position is open they become the *only* grounds on which the desk
+may close it early, so a vague condition means the position can never be exited on judgement, and
+a sloppy one means it can be exited on almost anything.
+
+Each must be checkable at a future cycle by someone who was not present now — a level, a date, an
+event, a reported number. "Daily close below the 20 SMA at $178.40." "Q3 guidance cut at the
+2026-08-20 print." "The supply agreement is unsigned by 2026-09-30."
+
+Never write price moving against the position as an invalidation condition. That is what the stop
+is for, and duplicating it here would license exiting on discomfort.
+
 **Analyst package**
 
 {reports}
@@ -118,6 +130,12 @@ argues against the direction rather than the reasoning, hold your position and s
 
 Conceding to every objection is as much a failure as ignoring all of them. What matters is whether
 the specific objection is correct.
+
+**If the desk context shows an open position**, check each invalidation condition registered at its
+entry against what you now know. If one has genuinely occurred, quote it in
+`invalidation_triggered`. If none has, leave that field null — the position stays open even when
+uncomfortable, because an adverse price move is the stop's job and never counts as invalidation.
+Carry the registered conditions forward unchanged unless the thesis itself has changed.
 
 **Analyst package** (unchanged)
 

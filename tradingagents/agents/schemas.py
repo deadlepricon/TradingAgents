@@ -293,6 +293,31 @@ class InstrumentDecision(BaseModel):
         default="",
         description="The two or three things most likely to break this thesis.",
     )
+    invalidation_conditions: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Two to four SPECIFIC, CHECKABLE statements that would prove this "
+            "thesis wrong — the only grounds on which the desk may later close "
+            "this position early. Each must be verifiable against data at a "
+            "future cycle: 'daily close below the 20 SMA', 'Q3 guidance cut', "
+            "'the supply agreement is not signed by 2026-09-30'. "
+            "NOT vague ('thesis stops working', 'sentiment turns') and NOT a "
+            "restatement of the stop-loss — price moving against the position "
+            "is already handled by the stop and is never grounds for a "
+            "discretionary exit. Write them so a future reader can decide "
+            "yes-or-no whether each has happened."
+        ),
+    )
+    invalidation_triggered: Optional[str] = Field(
+        default=None,
+        description=(
+            "Only when managing an existing position: quote the specific "
+            "invalidation condition registered at entry that has now actually "
+            "occurred, and which therefore justifies closing early. Leave null "
+            "unless one has genuinely fired. Price moving against the position "
+            "is not invalidation."
+        ),
+    )
 
 
 def render_instrument_decision(decision: InstrumentDecision) -> str:
@@ -319,6 +344,13 @@ def render_instrument_decision(decision: InstrumentDecision) -> str:
         parts.extend(["", f"**Time Horizon**: {decision.time_horizon}"])
     if decision.key_risks:
         parts.extend(["", f"**Key Risks**: {decision.key_risks}"])
+    if decision.invalidation_conditions:
+        parts.extend(["", "**Invalidation Conditions**:"])
+        parts.extend(f"- {c}" for c in decision.invalidation_conditions)
+    if decision.invalidation_triggered:
+        parts.extend(
+            ["", f"**Invalidation Triggered**: {decision.invalidation_triggered}"]
+        )
     return "\n".join(parts)
 
 

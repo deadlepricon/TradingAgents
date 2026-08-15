@@ -22,7 +22,7 @@ class TestBuildPositionPlan:
         assert plan.side == "long"
         assert plan.stop_loss == pytest.approx(95_000.0)
         assert plan.take_profit == pytest.approx(115_000.0)
-        assert "Automatic exits only" in plan.rules
+        assert "Close long when price <= stop" in plan.rules
 
     def test_short_defaults_from_config(self):
         plan = build_position_plan(

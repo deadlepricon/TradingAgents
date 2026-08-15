@@ -82,7 +82,7 @@ class TestManagerRiskRules:
         }
         result = manager._apply_risk_rules(decision, snapshot)
         assert result.orders[0].action == "hold"
-        assert "Protected long" in result.orders[0].reasoning
+        assert "no invalidation conditions were registered" in result.orders[0].reasoning
 
     def test_blocks_discretionary_cover_on_protected_short(self):
         manager = HedgeFundManager.__new__(HedgeFundManager)
@@ -115,7 +115,7 @@ class TestManagerRiskRules:
         }
         result = manager._apply_risk_rules(decision, snapshot)
         assert result.orders[0].action == "hold"
-        assert "Protected short" in result.orders[0].reasoning
+        assert "no invalidation conditions were registered" in result.orders[0].reasoning
 
     def test_prompt_shows_protected_position_rules(self):
         manager = HedgeFundManager.__new__(HedgeFundManager)
@@ -145,7 +145,7 @@ class TestManagerRiskRules:
             trade_date="2026-06-09",
         )
         assert "PROTECTED" in prompt
-        assert "NO discretionary sell" in prompt
+        assert "cannot be selled at all" in prompt or "no discretionary" in prompt.lower()
         assert "57,000" in prompt
 
 

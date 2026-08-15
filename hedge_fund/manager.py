@@ -76,6 +76,19 @@ class Order(BaseModel):
     reasoning: str = Field(
         description="Brief reasoning for this order (1-2 sentences)"
     )
+    invalidation_cited: Optional[str] = Field(
+        default=None,
+        description=(
+            "Required to sell or cover a protected position. Quote the "
+            "specific invalidation condition — registered when that position "
+            "was opened, and shown to you in its analysis — that has now "
+            "actually occurred. Quote it closely; a generic claim that the "
+            "thesis is invalid will be rejected and the order converted to "
+            "hold. Price moving against the position is NOT invalidation: "
+            "that is what the stop-loss is for. Leave null for every other "
+            "action."
+        ),
+    )
 
 
 class ManagerDecision(BaseModel):
@@ -238,6 +251,21 @@ class HedgeFundManager:
         return text[:limit] + "…" if len(text) > limit else text
 
     @staticmethod
+    def _invalidation_lines(plan: dict, exit_word: str) -> List[str]:
+        """Show the conditions that would license an early exit on this position."""
+        conditions = plan.get("invalidation_conditions") or []
+        if not conditions:
+            return [
+                f"    No invalidation conditions registered — this position "
+                f"cannot be {exit_word}ed at all; it exits only at SL or TP."
+            ]
+        lines = [
+            f"    Early {exit_word} permitted ONLY if one of these has actually occurred:"
+        ]
+        lines.extend(f"      {i + 1}. {c}" for i, c in enumerate(conditions))
+        return lines
+
+    @staticmethod
     def _format_price(price: Optional[float]) -> str:
         if price is None:
             return "N/A"
@@ -295,11 +323,11 @@ class HedgeFundManager:
                 if plan:
                     lines.append(
                         f"    ★ PROTECTED — SL ${plan['stop_loss']:,.2f} | "
-                        f"TP ${plan['take_profit']:,.2f} | "
-                        f"NO discretionary sell"
+                        f"TP ${plan['take_profit']:,.2f}"
                     )
                     if plan.get("entry_reason"):
                         lines.append(f"    Entry reason: {self._clip(plan['entry_reason'], 200)}")
+                    lines.extend(self._invalidation_lines(plan, "sell"))
         else:
             lines.append("  (no open long positions)")
 
@@ -327,11 +355,11 @@ class HedgeFundManager:
                 if plan:
                     lines.append(
                         f"    ★ PROTECTED — SL ${plan['stop_loss']:,.2f} | "
-                        f"TP ${plan['take_profit']:,.2f} | "
-                        f"NO discretionary cover"
+                        f"TP ${plan['take_profit']:,.2f}"
                     )
                     if plan.get("entry_reason"):
                         lines.append(f"    Entry reason: {self._clip(plan['entry_reason'], 200)}")
+                    lines.extend(self._invalidation_lines(plan, "cover"))
         else:
             lines.append("  (no open short positions)")
 
@@ -436,17 +464,26 @@ class HedgeFundManager:
             "  - For 'buy' AND 'short' you MUST specify pct_of_portfolio "
             f"(integer 1–{max_pct:.0f})",
             "  - Cannot hold both a long AND a short on the same ticker simultaneously",
-            "  - Open positions with stop/take-profit rules are PROTECTED — you CANNOT",
-            "    sell or cover them. Exits happen automatically when price hits SL or TP.",
+            "",
+            "Closing a protected position:",
+            "  Open positions always exit automatically at their stop-loss or take-profit.",
+            "  You may ALSO close one early, but only on thesis invalidation:",
+            "  - Quote in `invalidation_cited` the specific condition registered when",
+            "    that position was opened, which has now actually occurred.",
+            "  - Your citation is checked against the recorded conditions. A generic",
+            "    claim of invalidation is rejected and the order becomes a hold.",
+            "  - Price moving against the position is NOT invalidation. That is exactly",
+            "    what the stop-loss exists to handle, and exiting early on discomfort",
+            "    is the single most expensive mistake available to you.",
+            "  - A position with no registered conditions cannot be closed early at all.",
             "",
             "Guidelines:",
             "  - Buy/Overweight signal → buy if not already positioned",
             "  - Sell/Underweight signal on a flat ticker → open short (bearish conviction)",
             "  - Strong Sell signal + no long position → short to profit from the downside",
             "  - Hold signal → hold existing position, or stay flat if none",
-            "  - NEVER sell a long or cover a short just because price moved against you —",
-            "    the position's stop-loss handles that automatically",
-            "  - You may only open NEW positions (buy/short) or hold — not close protected ones",
+            "  - A weakening rating alone is not grounds to close a protected position;",
+            "    a registered invalidation condition actually occurring is",
         ]
 
         return "\n".join(lines)
@@ -454,6 +491,65 @@ class HedgeFundManager:
     # ------------------------------------------------------------------
     # Risk enforcement
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _gate_discretionary_exit(order: Order, plan: dict, exit_word: str) -> None:
+        """Allow an early exit only against a condition registered at entry.
+
+        Mutates *order* to a hold when the citation does not check out. This is
+        the enforcement half of discretionary exits: the prompt asks the model
+        to cite a specific registered condition, and this refuses the order
+        when it cannot. Without it, "the thesis is invalidated" would be a
+        universal escape hatch for closing any position that felt
+        uncomfortable — which is precisely the behaviour the stop-loss exists
+        to prevent, and the most expensive habit a discretionary manager can
+        acquire.
+        """
+        from hedge_fund.trade_rules import match_invalidation
+
+        conditions = plan.get("invalidation_conditions") or []
+        levels = (
+            f"stop ${plan['stop_loss']:,.2f} / "
+            f"take-profit ${plan['take_profit']:,.2f}"
+        )
+
+        if not conditions:
+            order.action = "hold"
+            order.reasoning = (
+                f"Protected {order.ticker}: no invalidation conditions were "
+                f"registered at entry, so no discretionary {exit_word} is "
+                f"possible. Exits only at {levels}."
+            )
+            return
+
+        matched = match_invalidation(order.invalidation_cited, conditions)
+        if matched is None:
+            cited = (order.invalidation_cited or "").strip()
+            logger.info(
+                "Rejected discretionary %s of %s — citation %r matched no "
+                "registered invalidation condition",
+                exit_word, order.ticker, cited or "(none given)",
+            )
+            order.action = "hold"
+            order.reasoning = (
+                f"Protected {order.ticker}: "
+                + (
+                    f"cited invalidation {cited!r} does not match any condition "
+                    f"registered at entry."
+                    if cited
+                    else "no invalidation condition was cited."
+                )
+                + f" Discretionary {exit_word} refused; exits at {levels}."
+            )
+            return
+
+        logger.info(
+            "Permitted discretionary %s of %s — invalidation fired: %s",
+            exit_word, order.ticker, matched,
+        )
+        order.reasoning = (
+            f"Invalidation fired ({matched}). {order.reasoning}"
+        )
 
     def _apply_risk_rules(
         self, decision: ManagerDecision, snapshot: dict
@@ -493,14 +589,7 @@ class HedgeFundManager:
             elif order.action == "sell":
                 pos = long_positions.get(order.ticker)
                 if pos and pos.get("plan"):
-                    plan = pos["plan"]
-                    order.action = "hold"
-                    order.reasoning = (
-                        f"Protected long in {order.ticker} — exits only at "
-                        f"stop ${plan['stop_loss']:,.2f} or "
-                        f"take-profit ${plan['take_profit']:,.2f}. "
-                        f"Manager cannot discretionary sell."
-                    )
+                    self._gate_discretionary_exit(order, pos["plan"], "sell")
                 elif order.ticker not in long_positions:
                     order.action = "hold"
                     order.reasoning = (
@@ -550,14 +639,7 @@ class HedgeFundManager:
             elif order.action == "cover":
                 pos = short_positions.get(order.ticker)
                 if pos and pos.get("plan"):
-                    plan = pos["plan"]
-                    order.action = "hold"
-                    order.reasoning = (
-                        f"Protected short in {order.ticker} — exits only at "
-                        f"stop ${plan['stop_loss']:,.2f} or "
-                        f"take-profit ${plan['take_profit']:,.2f}. "
-                        f"Manager cannot discretionary cover."
-                    )
+                    self._gate_discretionary_exit(order, pos["plan"], "cover")
                 elif order.ticker not in short_positions:
                     order.action = "hold"
                     order.reasoning = (

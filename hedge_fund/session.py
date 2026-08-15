@@ -1013,6 +1013,9 @@ class HedgeFundSession:
                 days_held=_days_held(long_pos.get("entry_date")),
                 entry_reason=plan.get("entry_reason", ""),
                 rating_at_entry=plan.get("rating_at_entry", ""),
+                invalidation_conditions=list(
+                    plan.get("invalidation_conditions") or []
+                ),
             )
 
         short_pos = snapshot.get("short_positions", {}).get(ticker)
@@ -1032,6 +1035,9 @@ class HedgeFundSession:
                 days_held=_days_held(short_pos.get("entry_date")),
                 entry_reason=plan.get("entry_reason", ""),
                 rating_at_entry=plan.get("rating_at_entry", ""),
+                invalidation_conditions=list(
+                    plan.get("invalidation_conditions") or []
+                ),
             )
 
         return None

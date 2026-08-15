@@ -9,9 +9,9 @@ may close them when stop or take-profit levels are hit.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 
 from backtest.scoring import parse_price_target, parse_stop_loss
 
@@ -56,6 +56,11 @@ class PositionPlan:
     opened_at: str
     entry_price: float
     side: Side
+    # Registered at entry: the specific, checkable statements that would prove
+    # the thesis wrong. These are the *only* grounds on which the desk may
+    # close this position early — see match_invalidation.
+    invalidation_conditions: List[str] = field(default_factory=list)
+    thesis_at_entry: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -71,6 +76,10 @@ class PositionPlan:
             opened_at=data.get("opened_at", ""),
             entry_price=float(data.get("entry_price", 0)),
             side=data.get("side", "long"),
+            # Positions opened before invalidation tracking existed have none,
+            # which correctly leaves them exit-only via stop/take-profit.
+            invalidation_conditions=list(data.get("invalidation_conditions") or []),
+            thesis_at_entry=data.get("thesis_at_entry", ""),
         )
 
     def summary(self) -> str:
@@ -127,6 +136,29 @@ def _coerce_short_levels(
     return stop, tp
 
 
+_INVALIDATION_BLOCK_RE = re.compile(
+    r"\*\*Invalidation Conditions\*\*:\s*\n((?:\s*[-*]\s*.+\n?)+)",
+    re.IGNORECASE,
+)
+
+
+def parse_invalidation_conditions(text: str) -> List[str]:
+    """Pull the registered invalidation conditions out of agent markdown.
+
+    ``render_instrument_decision`` writes them as a bulleted block; this reads
+    them back so they can be pinned to the position at entry.
+    """
+    match = _INVALIDATION_BLOCK_RE.search(text or "")
+    if not match:
+        return []
+    conditions = []
+    for line in match.group(1).splitlines():
+        cleaned = line.strip().lstrip("-*").strip()
+        if cleaned:
+            conditions.append(cleaned)
+    return conditions
+
+
 def build_position_plan(
     *,
     ticker: str,
@@ -136,11 +168,17 @@ def build_position_plan(
     entry_reason: str = "",
     trader_plan: str = "",
     thesis: str = "",
+    invalidation_conditions: Optional[List[str]] = None,
 ) -> PositionPlan:
     """Build a ``PositionPlan`` from agent output and/or config defaults."""
     combined = f"{trader_plan}\n{thesis}".strip()
     parsed_stop = parse_stop_loss(combined)
     parsed_tp = _parse_take_profit(combined)
+    conditions = list(
+        invalidation_conditions
+        if invalidation_conditions is not None
+        else parse_invalidation_conditions(combined)
+    )
 
     if side == "long":
         stop, tp = _coerce_long_levels(entry_price, parsed_stop, parsed_tp)
@@ -151,17 +189,28 @@ def build_position_plan(
     if len(reason) > 500:
         reason = reason[:497] + "…"
 
-    rules = (
-        f"Automatic exits only — no discretionary sell/cover by the manager. "
-        f"Close long when price <= stop ${stop:,.2f} or >= take-profit ${tp:,.2f}. "
-        f"Close short when price >= stop ${stop:,.2f} or <= take-profit ${tp:,.2f}."
-    )
-    if side == "short":
-        rules = (
-            f"Automatic exits only — no discretionary cover by the manager. "
+    exit_word = "cover" if side == "short" else "sell"
+    if side == "long":
+        level_rule = (
+            f"Close long when price <= stop ${stop:,.2f} or >= take-profit ${tp:,.2f}."
+        )
+    else:
+        level_rule = (
             f"Cover when price >= stop ${stop:,.2f} (adverse move) or "
             f"<= take-profit ${tp:,.2f} (target reached)."
         )
+    if conditions:
+        discretionary = (
+            f" Early {exit_word} is permitted only on a registered invalidation "
+            f"condition that has actually occurred; price moving against the "
+            f"position is never grounds for it."
+        )
+    else:
+        discretionary = (
+            f" No invalidation conditions were registered, so no discretionary "
+            f"{exit_word} is permitted at all."
+        )
+    rules = f"{level_rule}{discretionary}"
 
     return PositionPlan(
         entry_reason=reason or f"Opened {side} {ticker} at ${entry_price:,.2f}",
@@ -172,7 +221,66 @@ def build_position_plan(
         opened_at=datetime.now(timezone.utc).isoformat(),
         entry_price=entry_price,
         side=side,
+        invalidation_conditions=conditions,
+        thesis_at_entry=(thesis or "")[:1000],
     )
+
+
+# Words that carry no discriminating power when matching a cited invalidation
+# against the registered ones.
+_STOPWORDS = frozenset(
+    "a an the is are was were be been being of on in at to for from by with "
+    "and or not no if then than that this these those it its as into over "
+    "under above below more less have has had does do did will would should".split()
+)
+
+# Fraction of the registered condition's meaningful words that must appear in
+# the citation. Set high enough that a generic "thesis invalidated" cannot
+# match a specific condition, low enough that honest paraphrase survives.
+_INVALIDATION_MATCH_THRESHOLD = 0.6
+
+
+def _significant_words(text: str) -> set:
+    words = re.findall(r"[a-z0-9.]+", (text or "").lower())
+    return {w for w in words if w not in _STOPWORDS and len(w) > 1}
+
+
+def match_invalidation(
+    cited: Optional[str],
+    conditions: Optional[List[str]],
+) -> Optional[str]:
+    """Return the registered condition *cited* refers to, or None.
+
+    This is the guard that makes discretionary exits safe. The desk may close
+    a protected position early, but only against a condition it wrote down at
+    entry — otherwise "the thesis is invalidated" becomes a universal escape
+    hatch for exiting a position that is merely uncomfortable, which is the
+    exact behaviour the stop-loss exists to prevent.
+
+    Matching is deliberately fuzzy on wording and strict on substance: the
+    citation must reproduce most of the meaningful words of one registered
+    condition. Honest paraphrase passes; a generic claim of invalidation does
+    not match anything.
+
+    Returns the matched condition (for the audit trail), or None to refuse.
+    """
+    if not cited or not conditions:
+        return None
+
+    cited_words = _significant_words(cited)
+    if not cited_words:
+        return None
+
+    best, best_score = None, 0.0
+    for condition in conditions:
+        condition_words = _significant_words(condition)
+        if not condition_words:
+            continue
+        overlap = len(condition_words & cited_words) / len(condition_words)
+        if overlap > best_score:
+            best, best_score = condition, overlap
+
+    return best if best_score >= _INVALIDATION_MATCH_THRESHOLD else None
 
 
 def check_plan_exit(
@@ -228,4 +336,8 @@ def rebase_plan(plan: PositionPlan, new_entry_price: float) -> PositionPlan:
         opened_at=plan.opened_at,
         entry_price=new_entry_price,
         side=plan.side,
+        # A scale-in re-prices the levels; it does not re-litigate why the
+        # position exists, so the registered conditions carry over intact.
+        invalidation_conditions=list(plan.invalidation_conditions),
+        thesis_at_entry=plan.thesis_at_entry,
     )

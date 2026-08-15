@@ -126,6 +126,7 @@ class PositionState:
     days_held: Optional[int] = None
     entry_reason: str = ""
     rating_at_entry: str = ""
+    invalidation_conditions: List[str] = field(default_factory=list)
 
     def render(self) -> str:
         lines = [
@@ -151,6 +152,24 @@ class PositionState:
             lines.append(f"- Rating at entry: {self.rating_at_entry}")
         if self.entry_reason:
             lines.append(f"- Why it was opened: {self.entry_reason}")
+        if self.invalidation_conditions:
+            lines.append(
+                "- Invalidation conditions registered at entry — these are the "
+                "ONLY grounds for closing this position early:"
+            )
+            lines.extend(f"    {i + 1}. {c}" for i, c in enumerate(self.invalidation_conditions))
+            lines.append(
+                "  Check each against what you now know. If one has genuinely "
+                "occurred, quote it verbatim in `invalidation_triggered` and "
+                "rate accordingly. If none has, the position stays open even if "
+                "it is uncomfortable — an adverse price move is what the stop "
+                "is for, and is never invalidation."
+            )
+        else:
+            lines.append(
+                "- No invalidation conditions were registered at entry, so this "
+                "position can only be closed by its stop or target."
+            )
         lines.append(
             "You are deciding how to manage an existing position, not opening "
             "a fresh one. Judge the thesis as it stands now, not the entry."
