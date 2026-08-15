@@ -227,3 +227,7 @@ logs/
 
 # Backtest output (cached day results and reports)
 backtest/results/
+
+# Eval run artifacts (keep committed baselines explicit)
+evals/results/*.json
+!evals/results/baseline.json
