@@ -1,9 +1,11 @@
 from langchain_core.messages import AIMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from tradingagents.agents.utils.agent_utils import (
+    get_analyst_preamble,
     get_analyst_scope_adjective,
     get_instrument_context_from_state,
     get_global_news,
+    get_insider_transactions,
     get_news,
     get_report_style_instruction,
 )
@@ -17,14 +19,27 @@ def create_news_analyst(llm):
         asset_label = "company" if asset_type == "stock" else "asset"
         instrument_context = get_instrument_context_from_state(state)
 
+        # ``get_insider_transactions`` is registered on the news ToolNode but
+        # was missing from this bind_tools list, so the model could never call
+        # it and the data was unreachable from anywhere in the graph. Insider
+        # buying/selling is only meaningful for equities, so it is offered for
+        # stocks and withheld for crypto.
         tools = [
             get_news,
             get_global_news,
         ]
+        if asset_type == "stock":
+            tools.append(get_insider_transactions)
 
         scope = get_analyst_scope_adjective()
+        insider_hint = (
+            " Use `get_insider_transactions(ticker)` when insider buying or"
+            " selling would materially change the read on the company."
+            if asset_type == "stock"
+            else ""
+        )
         system_message = (
-            f"You are a news researcher tasked with analyzing recent news and trends over the past week. Please write a {scope} report of the current state of the world that is relevant for trading and macroeconomics. Use the available tools: get_news(query, start_date, end_date) for {asset_label}-specific or targeted news searches, and get_global_news(curr_date, look_back_days, limit) for broader macroeconomic news. Provide specific, actionable insights with supporting evidence to help traders make informed decisions."
+            f"You are a news researcher tasked with analyzing recent news and trends over the past week. Please write a {scope} report of the current state of the world that is relevant for trading and macroeconomics. Use the available tools: get_news(query, start_date, end_date) for {asset_label}-specific or targeted news searches, and get_global_news(curr_date, look_back_days, limit) for broader macroeconomic news.{insider_hint} Provide specific, actionable insights with supporting evidence to help traders make informed decisions."
             + get_report_style_instruction(include_table=True)
         )
 
@@ -32,12 +47,7 @@ def create_news_analyst(llm):
             [
                 (
                     "system",
-                    "You are a helpful AI assistant, collaborating with other assistants."
-                    " Use the provided tools to progress towards answering the question."
-                    " If you are unable to fully answer, that's OK; another assistant with different tools"
-                    " will help where you left off. Execute what you can to make progress."
-                    " If you or any other assistant has the FINAL TRANSACTION PROPOSAL: **BUY/HOLD/SELL** or deliverable,"
-                    " prefix your response with FINAL TRANSACTION PROPOSAL: **BUY/HOLD/SELL** so the team knows to stop."
+                    "{preamble}"
                     " You have access to the following tools: {tool_names}.\n{system_message}"
                     "For your reference, the current date is {current_date}. {instrument_context}",
                 ),
@@ -61,6 +71,7 @@ def create_news_analyst(llm):
                 " gathered above."
             )
 
+        prompt = prompt.partial(preamble=get_analyst_preamble())
         prompt = prompt.partial(system_message=system_message)
         prompt = prompt.partial(tool_names=", ".join([tool.name for tool in tools]))
         prompt = prompt.partial(current_date=current_date)

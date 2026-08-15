@@ -1,4 +1,5 @@
 from tradingagents.agents.utils.agent_utils import (
+    format_opposing_arguments,
     get_brevity_instruction,
     get_instrument_context_from_state,
     get_language_instruction,
@@ -22,20 +23,47 @@ def create_neutral_debator(llm):
 
         trader_decision = state["trader_investment_plan"]
 
+        # The neutral analyst speaks last, so both opposing responses are
+        # normally present — guarded anyway for reordered or failed turns.
+        opposing_block, has_opposition = format_opposing_arguments([
+            ("aggressive", current_aggressive_response),
+            ("conservative", current_conservative_response),
+        ])
+        task_line = (
+            "Your task is to challenge both the Aggressive and Conservative Analysts,"
+            " pointing out where each perspective may be overly optimistic or overly"
+            " cautious."
+            if has_opposition
+            else "Your task is to weigh the upside and the downside of the trader's"
+            " decision even-handedly, on the evidence alone."
+        )
+        closing_line = (
+            "Engage actively by analyzing both sides critically, addressing weaknesses"
+            " in the aggressive and conservative arguments to advocate for a more"
+            " balanced approach. Challenge each of their points to illustrate why a"
+            " moderate risk strategy might offer the best of both worlds. Focus on"
+            " debating rather than simply presenting data."
+            if has_opposition
+            else "Lay out the balanced case directly from the evidence, naming what"
+            " would tip it decisively in either direction."
+        )
+
         prompt = f"""As the Neutral Risk Analyst, your role is to provide a balanced perspective, weighing both the potential benefits and risks of the trader's decision or plan. You prioritize a well-rounded approach, evaluating the upsides and downsides while factoring in broader market trends, potential economic shifts, and diversification strategies.Here is the trader's decision:
 
 {trader_decision}
 
-Your task is to challenge both the Aggressive and Conservative Analysts, pointing out where each perspective may be overly optimistic or overly cautious. Use insights from the following data sources to support a moderate, sustainable strategy to adjust the trader's decision:
+{task_line} Use insights from the following data sources to support a moderate, sustainable strategy to adjust the trader's decision:
 
 {instrument_context}
 Market Research Report: {market_research_report}
 Social Media Sentiment Report: {sentiment_report}
 Latest World Affairs Report: {news_report}
 Company Fundamentals Report: {fundamentals_report}
-Here is the current conversation history: {history} Here is the last response from the aggressive analyst: {current_aggressive_response} Here is the last response from the conservative analyst: {current_conservative_response}. If there are no responses from the other viewpoints yet, present your own argument based on the available data.
+Here is the current conversation history: {history}
 
-Engage actively by analyzing both sides critically, addressing weaknesses in the aggressive and conservative arguments to advocate for a more balanced approach. Challenge each of their points to illustrate why a moderate risk strategy might offer the best of both worlds, providing growth potential while safeguarding against extreme volatility. Focus on debating rather than simply presenting data, aiming to show that a balanced view can lead to the most reliable outcomes. Output conversationally as if you are speaking without any special formatting.""" + get_brevity_instruction() + get_language_instruction()
+{opposing_block}
+
+{closing_line} Output conversationally as if you are speaking without any special formatting.""" + get_brevity_instruction() + get_language_instruction()
 
         response = llm.invoke(prompt)
 

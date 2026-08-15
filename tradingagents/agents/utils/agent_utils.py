@@ -95,6 +95,76 @@ def get_analyst_scope_adjective() -> str:
     return "concise" if concise else "comprehensive"
 
 
+def get_analyst_preamble(*, has_tools: bool = True) -> str:
+    """Shared framing for the four specialist analysts.
+
+    Replaces the previous preamble, which instructed every analyst to prefix
+    its report with ``FINAL TRANSACTION PROPOSAL: **BUY/HOLD/SELL**``. That
+    invited a domain specialist to publish a trade verdict, and because the
+    analyst reports are the first thing every downstream agent reads, an
+    early verdict anchored the whole pipeline before the debate had run. The
+    directional call belongs to the portfolio manager alone.
+
+    Defined once here rather than copied into each analyst so the framing
+    cannot drift between them.
+    """
+    parts = [
+        "You are one of several specialist analysts on a trading desk, each"
+        " covering a different domain. Cover your own domain only, and report"
+        " what you actually found."
+    ]
+    if has_tools:
+        parts.append(
+            " Use the provided tools to gather evidence. If a tool returns"
+            " nothing useful, say so plainly rather than filling the gap with"
+            " plausible-sounding detail."
+        )
+    else:
+        parts.append(
+            " If a data source in your prompt is empty or thin, say so plainly"
+            " rather than filling the gap with plausible-sounding detail."
+        )
+    parts.append(
+        " Do not issue a buy / sell / hold recommendation and do not state an"
+        " overall directional verdict. A portfolio manager weighs every"
+        " analyst's report and owns that call; your job is to hand them"
+        " accurate, decision-grade evidence."
+    )
+    return "".join(parts)
+
+
+def format_opposing_arguments(labelled: list[tuple[str, str]]) -> tuple[str, bool]:
+    """Render other debaters' latest arguments, or an opening-turn notice.
+
+    Returns ``(block, has_any)``. When no opponent has spoken yet, the block
+    explicitly forbids inventing their position — every debate agent used to
+    be handed an empty string under an instruction to "respond directly to
+    each point made by" opponents who had not spoken, which produced
+    fabricated opposing arguments that later agents then treated as real.
+
+    Used by the risk debaters, whose speaking order leaves the first speaker
+    with no counterparty and the second with only one.
+    """
+    present = [(label, text) for label, text in labelled if text and text.strip()]
+    if not present:
+        return (
+            "No other risk analyst has spoken yet — you are opening the"
+            " discussion. Do not invent, characterise, or pre-emptively rebut"
+            " positions that have not been stated. Argue your own case from the"
+            " reports above, and name honestly the strongest evidence against"
+            " it.",
+            False,
+        )
+    parts = [f"Last argument from the {label} analyst: {text}" for label, text in present]
+    missing = [label for label, text in labelled if not (text and text.strip())]
+    if missing:
+        parts.append(
+            f"The {', '.join(missing)} analyst has not spoken yet — do not"
+            " characterise or rebut a position they have not stated."
+        )
+    return "\n\n".join(parts), True
+
+
 def _clean_identity_value(value: Any) -> Optional[str]:
     """Return a trimmed string, or None for empty / placeholder-ish values."""
     if not isinstance(value, str):

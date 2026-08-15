@@ -97,11 +97,17 @@ class TestRenderResearchPlan:
 # ---------------------------------------------------------------------------
 
 
-def _make_trader_state():
-    return {
+def _make_trader_state(**overrides):
+    state = {
         "company_of_interest": "NVDA",
         "investment_plan": "**Recommendation**: Buy\n**Rationale**: ...\n**Strategic Actions**: ...",
+        "market_report": "ADX 31 trend day. ATR(14) 4.82. Support 178.40, resistance 194.10.",
+        "sentiment_report": "**Overall Sentiment:** **Bullish** (Score: 7.1/10)",
+        "news_report": "Supplier raised FY guidance on AI datacenter demand.",
+        "fundamentals_report": "Gross margin 74.2%, up 210bps YoY.",
     }
+    state.update(overrides)
+    return state
 
 
 def _structured_trader_llm(captured: dict, proposal: TraderProposal | None = None):
@@ -148,9 +154,41 @@ class TestTraderAgent:
         llm = _structured_trader_llm(captured)
         trader = create_trader(llm)
         trader(_make_trader_state())
-        # The investment plan is in the user message of the captured prompt.
+        # The investment plan reaches the user message of the captured prompt.
         prompt = captured["prompt"]
-        assert any("Proposed Investment Plan" in m["content"] for m in prompt)
+        assert any("**Recommendation**: Buy" in m["content"] for m in prompt)
+
+    def test_prompt_includes_analyst_reports(self):
+        """The trader sets stop_loss, so it must see the price structure.
+
+        Regression guard: this node previously received only the investment
+        plan, meaning every stop level it produced — and which then became a
+        live automatic-exit level via build_position_plan — was invented
+        without a price or ATR figure in front of it.
+        """
+        captured = {}
+        llm = _structured_trader_llm(captured)
+        trader = create_trader(llm)
+        trader(_make_trader_state())
+        user_content = "\n".join(
+            m["content"] for m in captured["prompt"] if m["role"] == "user"
+        )
+        assert "ATR(14) 4.82" in user_content
+        assert "Support 178.40" in user_content
+        assert "Bullish" in user_content
+        assert "AI datacenter demand" in user_content
+        assert "Gross margin 74.2%" in user_content
+
+    def test_prompt_marks_missing_reports_rather_than_omitting_them(self):
+        """A failed analyst must read as unavailable, not silently vanish."""
+        captured = {}
+        llm = _structured_trader_llm(captured)
+        trader = create_trader(llm)
+        trader(_make_trader_state(market_report="", fundamentals_report=""))
+        user_content = "\n".join(
+            m["content"] for m in captured["prompt"] if m["role"] == "user"
+        )
+        assert user_content.count("(unavailable)") == 2
 
     def test_falls_back_to_freetext_when_structured_unavailable(self):
         plain_response = (

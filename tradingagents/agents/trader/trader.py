@@ -26,13 +26,34 @@ def create_trader(llm):
         instrument_context = get_instrument_context_from_state(state)
         investment_plan = state["investment_plan"]
 
+        # The trader sets ``entry_price`` and ``stop_loss``, and those numbers
+        # are parsed straight out of this output into a live PositionPlan that
+        # governs real automatic exits (hedge_fund/trade_rules.py). Until now
+        # this node received only ``investment_plan`` — no price, no ATR, no
+        # support/resistance — so every stop level in the book was invented by
+        # the one agent with no market data in front of it. The market report
+        # leads because it is the only source of actual price structure.
+        market_report = state.get("market_report", "")
+        sentiment_report = state.get("sentiment_report", "")
+        news_report = state.get("news_report", "")
+        fundamentals_report = state.get("fundamentals_report", "")
+
         messages = [
             {
                 "role": "system",
                 "content": (
-                    "You are a trading agent analyzing market data to make investment decisions. "
-                    "Based on your analysis, provide a specific recommendation to buy, sell, or hold. "
-                    "Anchor your reasoning in the analysts' reports and the research plan."
+                    "You are a trading agent turning a research plan into a concrete "
+                    "transaction proposal. Provide a specific recommendation to buy, "
+                    "sell, or hold, and anchor every number you quote in the analysts' "
+                    "reports below.\n\n"
+                    "Rules for price levels:\n"
+                    "- Derive entry_price and stop_loss from the price structure and ATR "
+                    "in the market report. Do not invent levels that appear in no report.\n"
+                    "- Size the stop against ATR, not a round percentage: a stop inside "
+                    "one ATR of entry will be taken out by ordinary noise.\n"
+                    "- If the market report gives you no usable price or volatility "
+                    "figure, leave entry_price and stop_loss null rather than guessing. "
+                    "Downstream defaults are safer than a fabricated level."
                     + get_brevity_instruction()
                     + get_language_instruction()
                 ),
@@ -40,12 +61,16 @@ def create_trader(llm):
             {
                 "role": "user",
                 "content": (
-                    f"Based on a comprehensive analysis by a team of analysts, here is an investment "
-                    f"plan tailored for {company_name}. {instrument_context} This plan incorporates "
-                    f"insights from current technical market trends, macroeconomic indicators, and "
-                    f"social media sentiment. Use this plan as a foundation for evaluating your next "
-                    f"trading decision.\n\nProposed Investment Plan: {investment_plan}\n\n"
-                    f"Leverage these insights to make an informed and strategic decision."
+                    f"Here is the full analyst package for {company_name}. "
+                    f"{instrument_context}\n\n"
+                    f"## Market / technical report (price structure, ATR, key levels)\n"
+                    f"{market_report or '(unavailable)'}\n\n"
+                    f"## Sentiment report\n{sentiment_report or '(unavailable)'}\n\n"
+                    f"## News report\n{news_report or '(unavailable)'}\n\n"
+                    f"## Fundamentals report\n{fundamentals_report or '(unavailable)'}\n\n"
+                    f"## Research Manager's investment plan\n{investment_plan}\n\n"
+                    f"Turn this into a transaction proposal. The research plan sets the "
+                    f"direction; the market report sets the levels."
                 ),
             },
         ]

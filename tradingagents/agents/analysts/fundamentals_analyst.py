@@ -1,22 +1,43 @@
 from langchain_core.messages import AIMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from tradingagents.agents.utils.agent_utils import (
+    get_analyst_preamble,
     get_analyst_scope_adjective,
     get_instrument_context_from_state,
     get_balance_sheet,
     get_cashflow,
     get_fundamentals,
     get_income_statement,
-    get_insider_transactions,
     get_report_style_instruction,
 )
 from tradingagents.dataflows.config import get_config
+
+# Returned instead of running the agent when the instrument has no company
+# behind it. Written as a report rather than an empty string so downstream
+# prompts render a clear "not applicable" instead of a blank section that
+# reads like a data-fetch failure.
+_CRYPTO_SKIP_REPORT = (
+    "Not applicable: this instrument is a crypto asset, not a company. "
+    "Balance sheet, cash flow, income statement, and company-profile data do "
+    "not exist for it, so no fundamentals analysis was performed. Weigh the "
+    "market, sentiment, and news reports accordingly."
+)
 
 
 def create_fundamentals_analyst(llm):
     def fundamentals_analyst_node(state):
         current_date = state["trade_date"]
         instrument_context = get_instrument_context_from_state(state)
+
+        # Crypto has no financial statements. Running the agent anyway burned
+        # a full tool-call budget per cycle to produce prose that then
+        # propagated into every downstream prompt as if it were real company
+        # analysis. Short-circuit before any LLM call.
+        if state.get("asset_type") == "crypto":
+            return {
+                "messages": [AIMessage(content=_CRYPTO_SKIP_REPORT)],
+                "fundamentals_report": _CRYPTO_SKIP_REPORT,
+            }
 
         tools = [
             get_fundamentals,
@@ -41,12 +62,7 @@ def create_fundamentals_analyst(llm):
             [
                 (
                     "system",
-                    "You are a helpful AI assistant, collaborating with other assistants."
-                    " Use the provided tools to progress towards answering the question."
-                    " If you are unable to fully answer, that's OK; another assistant with different tools"
-                    " will help where you left off. Execute what you can to make progress."
-                    " If you or any other assistant has the FINAL TRANSACTION PROPOSAL: **BUY/HOLD/SELL** or deliverable,"
-                    " prefix your response with FINAL TRANSACTION PROPOSAL: **BUY/HOLD/SELL** so the team knows to stop."
+                    "{preamble}"
                     " You have access to the following tools: {tool_names}.\n{system_message}"
                     "For your reference, the current date is {current_date}. {instrument_context}",
                 ),
@@ -70,6 +86,7 @@ def create_fundamentals_analyst(llm):
                 " gathered above."
             )
 
+        prompt = prompt.partial(preamble=get_analyst_preamble())
         prompt = prompt.partial(system_message=system_message)
         prompt = prompt.partial(tool_names=", ".join([tool.name for tool in tools]))
         prompt = prompt.partial(current_date=current_date)

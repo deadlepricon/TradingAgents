@@ -70,6 +70,12 @@ TRADINGAGENTS_CONFIG_OVERRIDES: dict = {
     "max_debate_rounds": 1,
     "max_risk_discuss_rounds": 1,
     "analyst_concurrency_limit": 4,  # run all four analysts in parallel
+    # Agents were writing "very detailed and nuanced" reports that the manager
+    # prompt then clipped to a few hundred characters — paying for long prose
+    # twice (generation, then downstream context) and discarding most of it.
+    # Cap generation instead of truncating after the fact.
+    "concise_outputs": True,
+    "output_max_paragraphs": 3,
     # Cap LLM↔tool round trips per analyst — the market analyst's indicator
     # loop is the heaviest sequential chain in the whole pipeline.
     "max_tool_rounds": 6,

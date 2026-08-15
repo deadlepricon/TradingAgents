@@ -1,4 +1,5 @@
 from tradingagents.agents.utils.agent_utils import (
+    format_opposing_arguments,
     get_brevity_instruction,
     get_instrument_context_from_state,
     get_language_instruction,
@@ -22,20 +23,46 @@ def create_conservative_debator(llm):
 
         trader_decision = state["trader_investment_plan"]
 
+        # The conservative analyst speaks second, so the aggressive response is
+        # normally present but the neutral one is not.
+        opposing_block, has_opposition = format_opposing_arguments([
+            ("aggressive", current_aggressive_response),
+            ("neutral", current_neutral_response),
+        ])
+        task_line = (
+            "Your task is to actively counter the arguments of the other analysts,"
+            " highlighting where their views may overlook potential threats or fail"
+            " to prioritize sustainability. Respond directly to their points."
+            if has_opposition
+            else "Your task is to make the case for capital preservation on the"
+            " trader's decision, on its own merits."
+        )
+        closing_line = (
+            "Engage by questioning their optimism and emphasizing the potential"
+            " downsides they may have overlooked. Address each of their counterpoints"
+            " to showcase why a conservative stance is ultimately the safest path for"
+            " the firm's assets."
+            if has_opposition
+            else "Set out the downside case directly from the evidence, and state"
+            " plainly what would have to be true for the trade to work anyway."
+        )
+
         prompt = f"""As the Conservative Risk Analyst, your primary objective is to protect assets, minimize volatility, and ensure steady, reliable growth. You prioritize stability, security, and risk mitigation, carefully assessing potential losses, economic downturns, and market volatility. When evaluating the trader's decision or plan, critically examine high-risk elements, pointing out where the decision may expose the firm to undue risk and where more cautious alternatives could secure long-term gains. Here is the trader's decision:
 
 {trader_decision}
 
-Your task is to actively counter the arguments of the Aggressive and Neutral Analysts, highlighting where their views may overlook potential threats or fail to prioritize sustainability. Respond directly to their points, drawing from the following data sources to build a convincing case for a low-risk approach adjustment to the trader's decision:
+{task_line} Draw from the following data sources to build a convincing case for a low-risk approach adjustment to the trader's decision:
 
 {instrument_context}
 Market Research Report: {market_research_report}
 Social Media Sentiment Report: {sentiment_report}
 Latest World Affairs Report: {news_report}
 Company Fundamentals Report: {fundamentals_report}
-Here is the current conversation history: {history} Here is the last response from the aggressive analyst: {current_aggressive_response} Here is the last response from the neutral analyst: {current_neutral_response}. If there are no responses from the other viewpoints yet, present your own argument based on the available data.
+Here is the current conversation history: {history}
 
-Engage by questioning their optimism and emphasizing the potential downsides they may have overlooked. Address each of their counterpoints to showcase why a conservative stance is ultimately the safest path for the firm's assets. Focus on debating and critiquing their arguments to demonstrate the strength of a low-risk strategy over their approaches. Output conversationally as if you are speaking without any special formatting.""" + get_brevity_instruction() + get_language_instruction()
+{opposing_block}
+
+{closing_line} Output conversationally as if you are speaking without any special formatting.""" + get_brevity_instruction() + get_language_instruction()
 
         response = llm.invoke(prompt)
 

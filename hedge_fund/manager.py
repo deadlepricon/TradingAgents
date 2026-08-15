@@ -374,6 +374,10 @@ class HedgeFundManager:
             ]
 
             # ── Layer 1: Individual analyst reports ──────────────────────
+            # Limits sized against concise_outputs (3 short paragraphs, roughly
+            # 900-1200 chars). The previous 400-char cap truncated the market
+            # report mid-sentence, routinely cutting the exact price levels and
+            # ATR figure this agent needs to sanity-check a position size.
             lines.append("#### Layer 1 — Analyst Reports")
             for label, key in (
                 ("Market / Technical", "market_report"),
@@ -381,12 +385,12 @@ class HedgeFundManager:
                 ("Sentiment", "sentiment_report"),
                 ("News", "news_report"),
             ):
-                content = self._clip(signal.get(key, ""), 400)
+                content = self._clip(signal.get(key, ""), 1200)
                 if content:
                     lines += [f"**{label}**: {content}", ""]
 
             # ── Layer 2: Research Manager's investment plan ───────────────
-            plan = self._clip(signal.get("investment_plan", ""), 600)
+            plan = self._clip(signal.get("investment_plan", ""), 800)
             if plan:
                 lines += [
                     "#### Layer 2 — Research Manager's Investment Plan",
@@ -394,7 +398,7 @@ class HedgeFundManager:
                 ]
 
             # ── Layer 3: Trader's proposal ────────────────────────────────
-            trader = self._clip(signal.get("trader_plan", ""), 500)
+            trader = self._clip(signal.get("trader_plan", ""), 700)
             if trader:
                 lines += [
                     "#### Layer 3 — Trader's Proposal",
@@ -402,7 +406,7 @@ class HedgeFundManager:
                 ]
 
             # ── Layer 4: Portfolio Manager final decision (highest weight) ─
-            thesis = self._clip(signal.get("thesis", ""), 1200)
+            thesis = self._clip(signal.get("thesis", ""), 1500)
             lines += [
                 "#### ★ FINAL DECISION — Portfolio Manager (HIGHEST WEIGHT)",
                 thesis if thesis else "(unavailable)",

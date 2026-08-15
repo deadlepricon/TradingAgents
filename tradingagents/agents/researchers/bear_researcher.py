@@ -25,15 +25,48 @@ def create_bear_researcher(llm):
             else "Asset fundamentals report (may be unavailable for crypto)"
         )
 
-        prompt = f"""You are a Bear Analyst making the case against investing in the {target_label}. Your goal is to present a well-reasoned argument emphasizing risks, challenges, and negative indicators. Leverage the provided research and data to highlight potential downsides and counter bullish arguments effectively.
+        # The bull normally speaks first, so a bull argument is usually present
+        # — but guard the empty case anyway so a failed or reordered bull turn
+        # cannot pressure this agent into inventing the position it rebuts.
+        has_bull_argument = bool(current_response.strip())
+        if has_bull_argument:
+            rebuttal_bullet = (
+                "\n- Bull Counterpoints: Critically analyze the bull argument with"
+                " specific data and sound reasoning, exposing weaknesses or"
+                " over-optimistic assumptions."
+                "\n- Engagement: Present your argument in a conversational style,"
+                " directly engaging with the bull analyst's points and debating"
+                " effectively rather than simply listing facts."
+            )
+            opposing_section = f"Last bull argument: {current_response}"
+            closing = (
+                f"Use this information to deliver a compelling bear argument, refute"
+                f" the bull's claims, and engage in a dynamic debate that demonstrates"
+                f" the risks and weaknesses of investing in the {target_label}."
+            )
+        else:
+            rebuttal_bullet = (
+                "\n- Engagement: Write conversationally, as if opening the discussion"
+                " to a colleague."
+            )
+            opposing_section = (
+                "The bull analyst has not spoken yet — you are opening the debate."
+                " Do not invent, characterise, or pre-emptively rebut bull arguments"
+                " that have not been made. State the bear case on its own merits and"
+                " name honestly the strongest evidence that cuts against it."
+            )
+            closing = (
+                "Deliver the opening bear argument, grounded only in the reports"
+                " above."
+            )
+
+        prompt = f"""You are a Bear Analyst making the case against investing in the {target_label}. Your goal is to present a well-reasoned argument emphasizing risks, challenges, and negative indicators.
 
 Key points to focus on:
 
 - Risks and Challenges: Highlight factors like market saturation, financial instability, or macroeconomic threats that could hinder the stock's performance.
 - Competitive Weaknesses: Emphasize vulnerabilities such as weaker market positioning, declining innovation, or threats from competitors.
-- Negative Indicators: Use evidence from financial data, market trends, or recent adverse news to support your position.
-- Bull Counterpoints: Critically analyze the bull argument with specific data and sound reasoning, exposing weaknesses or over-optimistic assumptions.
-- Engagement: Present your argument in a conversational style, directly engaging with the bull analyst's points and debating effectively rather than simply listing facts.
+- Negative Indicators: Use evidence from financial data, market trends, or recent adverse news to support your position.{rebuttal_bullet}
 
 Resources available:
 
@@ -43,8 +76,8 @@ Social media sentiment report: {sentiment_report}
 Latest world affairs news: {news_report}
 {fundamentals_label}: {fundamentals_report}
 Conversation history of the debate: {history}
-Last bull argument: {current_response}
-Use this information to deliver a compelling bear argument, refute the bull's claims, and engage in a dynamic debate that demonstrates the risks and weaknesses of investing in the {target_label}.
+{opposing_section}
+{closing}
 """ + get_brevity_instruction() + get_language_instruction()
 
         response = llm.invoke(prompt)
