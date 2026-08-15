@@ -41,6 +41,13 @@ def _parse_args(argv=None):
                         help="Run only cases with these tags (repeatable)")
     parser.add_argument("--model", default=None,
                         help="Override the model under test")
+    parser.add_argument("--tier", choices=("quiet", "active"), default="quiet",
+                        help=(
+                            "Which production model tier to evaluate. The live "
+                            "session swaps deep_think_llm per cycle, so this "
+                            "picks the same model the desk would use "
+                            "(default: quiet)"
+                        ))
     parser.add_argument("--judge", action="store_true",
                         help="Also run LLM-judged cases (extra cost, softer signal)")
     parser.add_argument("--judge-model", default=None,
@@ -109,12 +116,28 @@ def main(argv=None) -> int:
         return 0
 
     from tradingagents.default_config import DEFAULT_CONFIG
-    from hedge_fund.config import TRADINGAGENTS_CONFIG_OVERRIDES
+    from hedge_fund.config import (
+        ACTIVE_THINK_LLM,
+        QUIET_THINK_LLM,
+        TRADINGAGENTS_CONFIG_OVERRIDES,
+    )
 
     config = DEFAULT_CONFIG.copy()
     config.update(TRADINGAGENTS_CONFIG_OVERRIDES)
-    model = args.model or config.get("deep_think_llm")
-    print(f"provider={config.get('llm_provider')} model={model}\n")
+
+    # Default to what the desk actually runs. HedgeFundSession._apply_model_tier
+    # overwrites deep_think_llm every cycle with one of the tier models, so
+    # DEFAULT_CONFIG's value is never the model these agents see in production —
+    # evaluating it would measure something the fund does not use.
+    if args.model:
+        model = args.model
+    elif args.tier == "active":
+        model = ACTIVE_THINK_LLM
+    else:
+        model = QUIET_THINK_LLM
+    config["deep_think_llm"] = model
+    config["quick_think_llm"] = QUIET_THINK_LLM
+    print(f"provider={config.get('llm_provider')} model={model} (tier={args.tier})\n")
 
     def _progress(result):
         mark = "ok  " if result.passed else "FAIL"
